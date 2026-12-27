@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="../../Assets/ThirdParty/FastNoiseLite/FastNoiseLite.cs" Link="FastNoiseLite.cs" />
+    <Compile Include="../../Assets/Scripts/Core/PureSimulation/BiomeProfile.cs" Link="BiomeProfile.cs" />
+    <Compile Include="../../Assets/Scripts/Core/PureSimulation/HighwayNoiseField.cs" Link="HighwayNoiseField.cs" />
+    <Compile Include="../../Assets/Scripts/Core/PureSimulation/ScoreCalculator.cs" Link="ScoreCalculator.cs" />
+    <Compile Include="../../Assets/Scripts/Core/PureSimulation/TrafficWavePlanner.cs" Link="TrafficWavePlanner.cs" />
+  </ItemGroup>
+</Project>
