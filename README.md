@@ -1,6 +1,9 @@
 # Apex Rider FPP
 
-Endless 3D first-person motorcycle arcade racer built for **Unity 6 LTS (URP)**.
+Endless 3D first-person motorcycle arcade racer built for **Web (zero-dependency HTML5 3D)** and **Unity 6 LTS (URP)**.
+
+## Play on the Web
+Open [`Web/index.html`](Web/index.html) directly in any modern desktop or mobile browser (or enable **GitHub Pages** pointing at `/Web`). Includes all 4 `FastNoiseLite`-style biomes, FPP cockpit + live TFT dash, near-miss combos, procedural Web Audio 6-speed engine/Doppler SFX, persistent Garage upgrades, and touch controls.
 
 ## Documentation
 * [Game Design Document & Game Loop](Docs/GDD.md)
