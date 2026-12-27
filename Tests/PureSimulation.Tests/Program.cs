@@ -22,10 +22,42 @@ namespace ApexRider.Tests
             TestBiomeBlending();
             TestFastNoiseLiteIntegration();
             TestScoreCalculator();
+            TestSuspensionPhysics();
             TestTrafficWaveFairness();
 
             Console.WriteLine($"ALL {_passed} PURE SIMULATION ASSERTIONS PASSED.");
             return 0;
+        }
+
+        private static void TestSuspensionPhysics()
+        {
+            var susp = new SuspensionPhysics();
+            // Heavy braking should dive nose down (front compressed > rear)
+            for (int i = 0; i < 60; i++)
+            {
+                susp.Step(0.016f, longitudinalAccelG: -1.4f, roadBumpFront: 0f, roadBumpRear: 0f, cornerLeanAbs: 0f, isWheelie: false);
+            }
+            Assert(susp.FrontCompression > 0.03f, "Braking must compress front fork");
+            Assert(susp.ChassisPitchDeg < -2f, "Braking must pitch chassis nose-down");
+            Assert(susp.FrontLoad01 >= 0f && susp.FrontLoad01 <= 1f, "FrontLoad01 must stay clamped");
+
+            // Nitro acceleration + wheelie should extend front & squat rear
+            susp.Reset();
+            for (int i = 0; i < 60; i++)
+            {
+                susp.Step(0.016f, longitudinalAccelG: 1.5f, roadBumpFront: 0f, roadBumpRear: 0f, cornerLeanAbs: 0.2f, isWheelie: true);
+            }
+            Assert(susp.RearCompression > susp.FrontCompression, "Accel/wheelie must squat rear shock more than front");
+            Assert(susp.ChassisPitchDeg > 2f, "Accel/wheelie must pitch nose up");
+
+            // Road bump impulse should stay bounded & finite
+            susp.AddImpulse(0.9f, -0.6f);
+            for (int i = 0; i < 40; i++)
+            {
+                susp.Step(0.016f, 0f, 0.25f, -0.25f, 0f, false);
+                Assert(float.IsFinite(susp.FrontCompression) && float.IsFinite(susp.RearCompression), "Suspension must remain finite");
+                Assert(Math.Abs(susp.FrontCompression) <= susp.MaxTravelMeters * 1.01f, "Front travel must respect bump stops");
+            }
         }
 
         private static void TestBiomeBlending()

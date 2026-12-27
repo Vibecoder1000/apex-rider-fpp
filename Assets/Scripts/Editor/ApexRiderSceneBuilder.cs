@@ -73,6 +73,9 @@ namespace ApexRider.Editor
             var biomeMgr = gmGo.AddComponent<BiomeManager>();
             biomeMgr.directionalSun = sun;
 
+            var hdrRig = gmGo.AddComponent<HdrLightingRig>();
+            gm.hdrLightingRig = hdrRig;
+
             var roadGo = new GameObject("RoadChunkPool");
             var roadPool = roadGo.AddComponent<RoadChunkPool>();
             roadPool.roadMaterial = roadMat;
@@ -89,6 +92,7 @@ namespace ApexRider.Editor
             GameObject bikeGo = BuildFppBike(bikeMat, bikeAccentMat, glassMat, out BikeController bikeCtrl, out BikeCameraFPP bikeCam, out BikeAudio bikeAudio, out DiegeticDashUI dashUI);
             vfxGo.transform.SetParent(bikeGo.transform, false);
             biomeMgr.mainCamera = bikeCam.GetComponent<Camera>();
+            hdrRig.targetCamera = bikeCam.GetComponent<Camera>();
 
             var nearMiss = bikeGo.AddComponent<NearMissDetector>();
             nearMiss.bike = bikeCtrl;

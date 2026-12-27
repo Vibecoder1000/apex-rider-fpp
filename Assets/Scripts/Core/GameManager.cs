@@ -29,6 +29,7 @@ namespace ApexRider.Core
         public BikeAudio bikeAudio;
         public RoadChunkPool roadChunkPool;
         public BiomeManager biomeManager;
+        public HdrLightingRig hdrLightingRig;
         public TrafficSpawner trafficSpawner;
         public NearMissDetector nearMissDetector;
         public EffekseerVfxBridge vfxBridge;
@@ -231,6 +232,7 @@ namespace ApexRider.Core
 
             bikeAudio?.UpdateAudio(speedRatio, bikeController.IsNitroActive, bikeController.IsBraking);
             vfxBridge?.UpdateContinuousVfx(speedRatio, bikeController.IsNitroActive);
+            hdrLightingRig?.UpdateAtmosphere(dt, blend.IsMostlyTunnel, speedRatio, bikeController.IsNitroActive);
 
             bool oncomingThreatAhead = trafficSpawner != null &&
                 trafficSpawner.HasIncomingThreatInLane(bikeController.LateralX, laneWidth, twoWayMode);
@@ -259,6 +261,7 @@ namespace ApexRider.Core
             if (bonus <= 0) return;
 
             bikeCamera?.TriggerImpulse(0.45f, 0.22f);
+            bikeController.Suspension.AddImpulse(0.28f, -0.22f);
             bikeAudio?.PlayNearMissWhoosh(relativeSpeedMs);
             vfxBridge?.PlayNearMissSparks(worldPos);
             hudController?.ShowNearMissPopup($"+{bonus}  NEAR MISS x{Score.ComboMultiplier}");
@@ -267,6 +270,7 @@ namespace ApexRider.Core
         private void HandleGuardrailScrape(Vector3 contactPoint)
         {
             bikeCamera?.TriggerImpulse(0.28f, 0.14f);
+            bikeController?.Suspension.AddImpulse(0.42f, 0.35f);
             bikeAudio?.PlayScrapeTick();
             vfxBridge?.PlayNearMissSparks(contactPoint);
         }

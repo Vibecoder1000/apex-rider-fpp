@@ -29,6 +29,7 @@ namespace ApexRider.Player
         public bool IsBraking { get; private set; }
         public bool IsWheelie { get; private set; }
         public bool IsNitroActive { get; private set; }
+        public SuspensionPhysics Suspension { get; } = new SuspensionPhysics();
 
         private BikeStats _stats;
         private SaveData _save;
@@ -38,6 +39,8 @@ namespace ApexRider.Player
         private float _scrapeCooldown;
         private bool _crashed;
         private bool _nitroLatched;
+        private float _prevSpeedKmh;
+        private float _runDistForBumps;
 
         // External mobile/UI touch overrides
         private float _virtualSteer;
@@ -67,10 +70,17 @@ namespace ApexRider.Player
             IsWheelie = false;
             IsNitroActive = false;
             _scrapeCooldown = 0f;
+            _prevSpeedKmh = CurrentSpeedKmh;
+            _runDistForBumps = 0f;
+            Suspension.Reset();
 
             transform.position = new Vector3(LateralX, 0f, 0f);
             transform.rotation = Quaternion.identity;
-            if (cockpitPivot != null) cockpitPivot.localRotation = Quaternion.identity;
+            if (cockpitPivot != null)
+            {
+                cockpitPivot.localPosition = Vector3.zero;
+                cockpitPivot.localRotation = Quaternion.identity;
+            }
         }
 
         public void SetVirtualInputs(float steer, bool brake, bool nitro, bool wheelie)
@@ -160,16 +170,24 @@ namespace ApexRider.Player
             float targetLean = Mathf.Clamp(_lateralVel / Mathf.Max(1f, latSpeed), -1f, 1f);
             NormalizedLean = Mathf.Lerp(NormalizedLean, targetLean, 1f - Mathf.Exp(-10f * dt));
 
-            float targetPitch = 0f;
-            if (IsWheelie) targetPitch = _stats.wheeliePitchDeg;
-            else if (brake) targetPitch = _stats.brakeDivePitchDeg;
-            else if (throttle || IsNitroActive) targetPitch = _stats.accelSquatPitchDeg * (IsNitroActive ? 1.5f : 1f);
+            float longAccelG = Mathf.Clamp(((CurrentSpeedKmh - _prevSpeedKmh) / 3.6f) / Mathf.Max(0.001f, dt) / 9.81f, -2.0f, 2.0f);
+            _prevSpeedKmh = CurrentSpeedKmh;
+            _runDistForBumps += (CurrentSpeedKmh / 3.6f) * dt;
+            float frontBump = Mathf.Sin(_runDistForBumps * 0.65f) * 0.14f + Mathf.Sin(_runDistForBumps * 1.9f) * 0.06f;
+            float rearBump = Mathf.Sin((_runDistForBumps - 1.45f) * 0.65f) * 0.14f;
+            Suspension.Step(dt, longAccelG, frontBump, rearBump, Mathf.Abs(NormalizedLean), IsWheelie);
 
-            CurrentPitchDeg = Mathf.Lerp(CurrentPitchDeg, targetPitch, 1f - Mathf.Exp(-7.5f * dt));
+            float targetPitch = Suspension.ChassisPitchDeg;
+            if (IsWheelie) targetPitch += _stats.wheeliePitchDeg * 0.72f;
+            else if (brake) targetPitch += _stats.brakeDivePitchDeg * 0.35f;
+            else if (throttle || IsNitroActive) targetPitch += _stats.accelSquatPitchDeg * (IsNitroActive ? 0.9f : 0.45f);
+
+            CurrentPitchDeg = Mathf.Lerp(CurrentPitchDeg, targetPitch, 1f - Mathf.Exp(-10f * dt));
 
             transform.position = new Vector3(LateralX, 0f, 0f);
             if (cockpitPivot != null)
             {
+                cockpitPivot.localPosition = new Vector3(0f, Suspension.ChassisHeaveMeters, 0f);
                 cockpitPivot.localRotation = Quaternion.Euler(
                     -CurrentPitchDeg,
                     NormalizedLean * 2.5f,

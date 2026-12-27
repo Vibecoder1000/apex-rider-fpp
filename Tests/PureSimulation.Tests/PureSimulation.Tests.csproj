@@ -14,6 +14,7 @@
     <Compile Include="../../Assets/Scripts/Core/PureSimulation/BiomeProfile.cs" Link="BiomeProfile.cs" />
     <Compile Include="../../Assets/Scripts/Core/PureSimulation/HighwayNoiseField.cs" Link="HighwayNoiseField.cs" />
     <Compile Include="../../Assets/Scripts/Core/PureSimulation/ScoreCalculator.cs" Link="ScoreCalculator.cs" />
+    <Compile Include="../../Assets/Scripts/Core/PureSimulation/SuspensionPhysics.cs" Link="SuspensionPhysics.cs" />
     <Compile Include="../../Assets/Scripts/Core/PureSimulation/TrafficWavePlanner.cs" Link="TrafficWavePlanner.cs" />
   </ItemGroup>
 </Project>

@@ -4,193 +4,248 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
 <title>Apex Rider FPP — Endless 3D Highway Racer</title>
-<meta name="description" content="First-person endless 3D motorcycle highway racer powered by procedural FastNoiseLite biomes, dynamic cockpit lean, near-miss combos, and Web Audio synthesis." />
+<meta name="description" content="First-person endless 3D motorcycle highway racer with subdivision surfaces, Fresnel ray-traced reflections, 4-band FastNoiseLite terrain, spring-damper suspension physics, HDR bloom, and live animated telemetry." />
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230c1218'/%3E%3Cpath d='M7 22L16 8l9 14h-4l-5-8-5 8z' fill='%23f59e0b'/%3E%3C/svg%3E" />
 <style>
   *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
   html, body {
     width: 100%; height: 100%; overflow: hidden;
-    background: #0c1218; color: #f4f7fb;
+    background: #0a0f16; color: #f4f7fb;
     font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
     touch-action: none;
   }
   #gameWrap { position: relative; width: 100%; height: 100%; overflow: hidden; }
   canvas#view { display: block; width: 100%; height: 100%; }
 
+  /* Live UI Animations */
+  @keyframes pulseGlow {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0.45); }
+    50% { box-shadow: 0 0 22px 4px rgba(245, 158, 11, 0.72); }
+  }
+  @keyframes warnPulse {
+    0%, 100% { transform: translateX(-50%) scale(1); }
+    50% { transform: translateX(-50%) scale(1.06); }
+  }
+  @keyframes popSpring {
+    0% { transform: translate(-50%, -44%) scale(0.72); opacity: 0; }
+    35% { transform: translate(-50%, -72%) scale(1.12); opacity: 1; }
+    100% { transform: translate(-50%, -84%) scale(1.0); opacity: 0; }
+  }
+  @keyframes floatIn {
+    0% { opacity: 0; transform: translateY(14px) scale(0.97); }
+    100% { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  @keyframes shimmer {
+    0% { background-position: -200% 0; }
+    100% { background-position: 200% 0; }
+  }
+  @keyframes comboBump {
+    0% { transform: scale(1.32); }
+    100% { transform: scale(1); }
+  }
+
   /* HUD Layer */
   .hud {
     position: absolute; inset: 0; pointer-events: none;
     display: flex; flex-direction: column; justify-content: space-between;
-    padding: clamp(10px, 2vw, 22px);
+    padding: clamp(10px, 1.8vw, 20px);
     transition: opacity 0.25s ease;
   }
   .hud.hidden { opacity: 0; }
   .hud-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
-  .stat-block { text-shadow: 0 2px 10px rgba(0,0,0,0.65); }
+  .stat-block { text-shadow: 0 2px 12px rgba(0,0,0,0.72); }
   .score-val {
     font-size: clamp(26px, 4.2vw, 46px); font-weight: 800; line-height: 1;
     letter-spacing: -0.02em; font-variant-numeric: tabular-nums;
   }
   .combo-row {
-    margin-top: 6px; display: flex; align-items: center; gap: 8px;
-    font-size: clamp(13px, 1.8vw, 18px); font-weight: 800; letter-spacing: 0.04em;
+    margin-top: 6px; display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+    font-size: clamp(13px, 1.8vw, 17px); font-weight: 800; letter-spacing: 0.04em;
     min-height: 22px;
   }
+  .combo-badge { display: inline-block; animation: comboBump 0.2s ease-out; }
   .combo-bar-wrap {
     width: 82px; height: 5px; background: rgba(255,255,255,0.22); border-radius: 99px; overflow: hidden;
   }
   .combo-bar { height: 100%; width: 0%; background: #fbbf24; transition: width 0.05s linear; }
-  .wrong-way-tag {
+  .pill-tag {
     display: inline-block; padding: 2px 8px; border-radius: 6px;
-    background: rgba(239,68,68,0.88); color: #fff; font-size: 12px; font-weight: 800; letter-spacing: 0.06em;
+    background: rgba(239,68,68,0.92); color: #fff; font-size: 11px; font-weight: 800; letter-spacing: 0.06em;
   }
-  .right-hud { text-align: right; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
-  .dist-val { font-size: clamp(18px, 2.8vw, 30px); font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1; }
-  .biome-tag { font-size: 12px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase; opacity: 0.85; }
-  .icon-row { display: flex; gap: 6px; pointer-events: auto; margin-top: 2px; }
-  .hud-btn {
-    background: rgba(12,18,26,0.58); color: #eef3f8;
-    border: 1px solid rgba(255,255,255,0.22); border-radius: 8px;
-    padding: 6px 10px; font-size: 12px; font-weight: 700; letter-spacing: 0.05em;
-    cursor: pointer; backdrop-filter: blur(8px); transition: background 0.15s, transform 0.1s;
-  }
-  .hud-btn:hover { background: rgba(28,38,52,0.82); }
-  .hud-btn:active { transform: scale(0.95); }
 
-  /* Top-center warning */
+  .right-hud { text-align: right; display: flex; flex-direction: column; align-items: flex-end; gap: 5px; }
+  .dist-val { font-size: clamp(18px, 2.7vw, 28px); font-weight: 800; font-variant-numeric: tabular-nums; line-height: 1; }
+  .biome-wrap { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
+  .biome-tag { font-size: 11px; font-weight: 800; letter-spacing: 0.14em; text-transform: uppercase; opacity: 0.92; }
+  .biome-prog { width: 124px; height: 4px; border-radius: 99px; background: rgba(10,16,24,0.48); border: 1px solid rgba(255,255,255,0.18); overflow: hidden; }
+  .biome-prog-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #fbbf24, #38bdf8); transition: width 0.1s linear; }
+
+  .icon-row { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; pointer-events: auto; margin-top: 2px; }
+  .hud-btn {
+    background: rgba(10,16,24,0.72); color: #eef3f8;
+    border: 1px solid rgba(255,255,255,0.22); border-radius: 8px;
+    padding: 5px 9px; font-size: 11px; font-weight: 800; letter-spacing: 0.05em;
+    cursor: pointer; backdrop-filter: blur(8px); transition: background 0.15s, border-color 0.15s, transform 0.1s;
+  }
+  .hud-btn:hover { background: rgba(20,30,44,0.92); }
+  .hud-btn:active { transform: scale(0.94); }
+  .hud-btn.gfx-on { border-color: rgba(56,189,248,0.85); color: #7dd3fc; background: rgba(8,26,42,0.84); }
+  .hud-btn.gfx-off { opacity: 0.68; }
+
+  /* Top-center oncoming warning */
   .warn-banner {
-    position: absolute; top: clamp(14px, 2.6vw, 28px); left: 50%; transform: translateX(-50%);
+    position: absolute; top: clamp(14px, 2.4vw, 26px); left: 50%; transform: translateX(-50%);
     padding: 6px 16px; border-radius: 8px;
-    background: rgba(220,38,38,0.92); color: #fff;
-    font-size: clamp(12px, 1.8vw, 15px); font-weight: 900; letter-spacing: 0.12em;
-    box-shadow: 0 4px 18px rgba(220,38,38,0.55);
+    background: rgba(220,38,38,0.94); color: #fff;
+    font-size: clamp(11px, 1.6vw, 14px); font-weight: 900; letter-spacing: 0.12em;
+    box-shadow: 0 4px 20px rgba(220,38,38,0.65);
     opacity: 0; transition: opacity 0.08s linear;
   }
-  .warn-banner.show { opacity: 1; }
+  .warn-banner.show { opacity: 1; animation: warnPulse 0.45s ease-in-out infinite; }
 
-  /* Near-miss center popup */
+  /* Near-miss spring popup */
   .popup {
-    position: absolute; top: 34%; left: 50%; transform: translate(-50%, -50%) scale(0.9);
+    position: absolute; top: 34%; left: 50%; transform: translate(-50%, -50%);
     font-size: clamp(18px, 3vw, 28px); font-weight: 900; letter-spacing: 0.06em;
-    color: #fde047; text-shadow: 0 3px 16px rgba(0,0,0,0.8);
-    opacity: 0; pointer-events: none; transition: transform 0.16s ease-out, opacity 0.25s ease-out;
-    white-space: nowrap;
+    color: #fde047; text-shadow: 0 3px 18px rgba(0,0,0,0.85);
+    opacity: 0; pointer-events: none; white-space: nowrap;
   }
-  .popup.show { opacity: 1; transform: translate(-50%, -68%) scale(1.06); }
+  .popup.show { animation: popSpring 0.95s ease-out forwards; }
 
-  /* Bottom-left slim Nitro (keeps 3D cockpit & live TFT dash 100% unobstructed) */
-  .hud-bottom {
-    display: flex; flex-direction: column; align-items: flex-start; gap: 5px;
+  /* Bottom Telemetry Row (Left: Nitro, Right: Live Suspension Coils) */
+  .hud-bottom-row {
+    display: flex; justify-content: space-between; align-items: flex-end; gap: 12px;
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }
+  .nitro-block { display: flex; flex-direction: column; align-items: flex-start; gap: 5px; }
   .nitro-wrap {
-    width: min(190px, 44vw); height: 9px; border-radius: 99px;
-    background: rgba(10,16,24,0.72); border: 1px solid rgba(255,255,255,0.24);
-    overflow: hidden; backdrop-filter: blur(6px);
+    width: min(196px, 44vw); height: 10px; border-radius: 99px;
+    background: rgba(10,16,24,0.74); border: 1px solid rgba(255,255,255,0.24);
+    overflow: hidden; backdrop-filter: blur(8px);
   }
   .nitro-fill {
     height: 100%; width: 35%;
     background: linear-gradient(90deg, #0ea5e9, #38bdf8, #bae6fd);
     transition: width 0.05s linear;
   }
-  .nitro-fill.active { background: linear-gradient(90deg, #f59e0b, #fde047, #ffffff); }
-  .nitro-fill.low { background: rgba(148,163,184,0.55); }
+  .nitro-fill.active {
+    background: linear-gradient(90deg, #f59e0b, #fde047, #ffffff, #fde047);
+    background-size: 200% 100%;
+    animation: shimmer 0.7s linear infinite;
+  }
+  .nitro-fill.low { background: rgba(148,163,184,0.52); }
   .hud-meta-line {
-    font-size: 11px; font-weight: 800; letter-spacing: 0.12em;
+    font-size: 11px; font-weight: 800; letter-spacing: 0.11em;
     text-transform: uppercase; color: #f4f7fb;
-    background: rgba(10,16,24,0.62); border: 1px solid rgba(255,255,255,0.16);
-    padding: 3px 9px; border-radius: 7px; backdrop-filter: blur(6px);
+    background: rgba(10,16,24,0.68); border: 1px solid rgba(255,255,255,0.16);
+    padding: 3px 9px; border-radius: 7px; backdrop-filter: blur(8px);
     font-variant-numeric: tabular-nums;
   }
-  .hint-grid {
-    display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 14px;
-  }
-  .hint-item { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
-  @media (max-width: 820px) {
-    .hud-bottom { align-items: center; margin-bottom: 66px; }
-  }
 
-  /* Touch Controls (visible on touch/narrow viewports during play) */
+  /* Live Suspension Telemetry Card */
+  .susp-card {
+    background: rgba(10,16,24,0.68); border: 1px solid rgba(255,255,255,0.16);
+    border-radius: 10px; padding: 6px 10px; backdrop-filter: blur(8px);
+    display: flex; align-items: flex-end; gap: 10px;
+  }
+  .susp-col { display: flex; flex-direction: column; align-items: center; gap: 3px; }
+  .susp-track {
+    width: 10px; height: 42px; border-radius: 99px;
+    background: rgba(255,255,255,0.12); overflow: hidden;
+    display: flex; align-items: flex-end;
+  }
+  .susp-fill {
+    width: 100%; height: 40%; border-radius: 99px;
+    background: linear-gradient(180deg, #f59e0b, #38bdf8);
+    transition: height 0.04s linear;
+  }
+  .susp-lbl { font-size: 9px; font-weight: 900; letter-spacing: 0.08em; color: rgba(226,232,240,0.85); }
+  .susp-meta { display: flex; flex-direction: column; justify-content: flex-end; gap: 2px; font-size: 10px; font-weight: 800; color: rgba(203,213,225,0.9); font-variant-numeric: tabular-nums; }
+
+  /* Mobile Touch Controls */
   .touch-controls {
-    position: absolute; inset: auto 0 18px 0; padding: 0 14px;
+    position: absolute; inset: auto 0 14px 0; padding: 0 12px;
     display: none; justify-content: space-between; align-items: flex-end; pointer-events: none;
   }
   .touch-controls.active { display: flex; }
-  .touch-group { display: flex; gap: 10px; pointer-events: auto; }
+  .touch-group { display: flex; gap: 8px; pointer-events: auto; }
   .touch-btn {
-    width: 60px; height: 60px; border-radius: 14px;
-    background: rgba(12,18,28,0.52); border: 1px solid rgba(255,255,255,0.26);
-    color: #fff; font-size: 13px; font-weight: 800; letter-spacing: 0.04em;
+    width: 56px; height: 56px; border-radius: 14px;
+    background: rgba(12,18,28,0.56); border: 1px solid rgba(255,255,255,0.26);
+    color: #fff; font-size: 12px; font-weight: 800;
     display: flex; align-items: center; justify-content: center;
-    backdrop-filter: blur(6px);
+    backdrop-filter: blur(8px); transition: transform 0.08s, background 0.1s;
   }
-  .touch-btn.pressed { background: rgba(56,189,248,0.65); border-color: #fff; }
-  .touch-btn.nitro-t { background: rgba(14,165,233,0.42); }
-  .touch-btn.brake-t { background: rgba(239,68,68,0.38); }
+  .touch-btn.pressed { background: rgba(56,189,248,0.72); border-color: #fff; transform: scale(0.93); }
+  .touch-btn.nitro-t { background: rgba(14,165,233,0.44); }
+  .touch-btn.brake-t { background: rgba(239,68,68,0.40); }
 
-  /* Full-Screen Overlays (Title, Crash, Garage, Pause) */
+  /* Overlays */
   .overlay {
     position: absolute; inset: 0;
     display: flex; align-items: center; justify-content: center;
     padding: 18px;
-    background: rgba(8,12,18,0.42); backdrop-filter: blur(4px);
+    background: rgba(8,12,18,0.38); backdrop-filter: blur(5px);
     transition: opacity 0.25s ease;
   }
-  .overlay.hidden { opacity: 0; pointer-events: none; }
+  .overlay.hidden { opacity: 0; pointer-events: none; display: none; }
   .panel {
-    width: 100%; max-width: 480px; max-height: 92%; overflow-y: auto;
-    background: rgba(13,18,26,0.90); border: 1px solid rgba(255,255,255,0.16);
+    width: 100%; max-width: 492px; max-height: 92%; overflow-y: auto;
+    background: rgba(12,17,25,0.88); border: 1px solid rgba(255,255,255,0.16);
     border-radius: 18px; padding: clamp(20px, 4vw, 30px);
-    box-shadow: 0 24px 60px rgba(0,0,0,0.6);
+    box-shadow: 0 24px 64px rgba(0,0,0,0.65);
     text-align: center;
+    animation: floatIn 0.28s ease-out;
   }
   .title-logo {
     font-size: clamp(28px, 6vw, 44px); font-weight: 900; letter-spacing: -0.02em;
     line-height: 1.05; color: #fff;
   }
   .title-sub {
-    margin-top: 6px; font-size: 13px; font-weight: 600; letter-spacing: 0.14em;
+    margin-top: 6px; font-size: 12px; font-weight: 800; letter-spacing: 0.14em;
     text-transform: uppercase; color: #fbbf24;
   }
   .lead-copy {
-    margin: 14px auto 18px; max-width: 360px; font-size: 13px; line-height: 1.5; color: rgba(226,232,240,0.85);
+    margin: 13px auto 16px; max-width: 380px; font-size: 13px; line-height: 1.5; color: rgba(226,232,240,0.88);
   }
   .btn-row { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 14px; }
   .btn-primary {
     flex: 1 1 160px; padding: 13px 20px; border: none; border-radius: 12px;
     background: #f59e0b; color: #0c1218; font-size: 15px; font-weight: 900;
     letter-spacing: 0.08em; text-transform: uppercase; cursor: pointer;
+    animation: pulseGlow 2.4s ease-in-out infinite;
     transition: transform 0.12s, background 0.15s;
   }
-  .btn-primary:hover { background: #fbbf24; transform: translateY(-1px); }
+  .btn-primary:hover { background: #fbbf24; transform: translateY(-1px) scale(1.01); }
   .btn-secondary {
     flex: 1 1 120px; padding: 13px 16px; border-radius: 12px;
     background: rgba(255,255,255,0.09); border: 1px solid rgba(255,255,255,0.2);
     color: #f4f7fb; font-size: 13px; font-weight: 800; letter-spacing: 0.08em;
-    text-transform: uppercase; cursor: pointer; transition: background 0.15s;
+    text-transform: uppercase; cursor: pointer; transition: background 0.15s, transform 0.1s;
   }
-  .btn-secondary:hover { background: rgba(255,255,255,0.16); }
+  .btn-secondary:hover { background: rgba(255,255,255,0.16); transform: translateY(-1px); }
   .mode-switch {
     display: inline-flex; background: rgba(255,255,255,0.08); border-radius: 10px; padding: 3px;
-    margin-top: 6px; gap: 2px;
+    margin-top: 4px; gap: 2px;
   }
   .mode-opt {
     padding: 7px 14px; border-radius: 8px; border: none; background: transparent;
     color: rgba(226,232,240,0.75); font-size: 12px; font-weight: 800; letter-spacing: 0.06em; cursor: pointer;
+    transition: background 0.15s, color 0.15s;
   }
   .mode-opt.active { background: #eef3f8; color: #0c1218; }
   .controls-hint {
-    margin-top: 16px; padding-top: 12px; border-top: 1px solid rgba(255,255,255,0.1);
-    font-size: 12px; color: rgba(203,213,225,0.78); line-height: 1.7;
+    margin-top: 14px; padding-top: 11px; border-top: 1px solid rgba(255,255,255,0.1);
+    font-size: 12px; color: rgba(203,213,225,0.82); line-height: 1.7;
   }
+  .hint-grid { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 14px; }
+  .hint-item { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
   .kbd {
     display: inline-block; padding: 1px 6px; border-radius: 5px;
-    background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.2);
+    background: rgba(255,255,255,0.12); border: 1px solid rgba(255,255,255,0.22);
     font-family: ui-monospace, monospace; font-size: 11px; font-weight: 700; color: #fff;
   }
-  .summary-grid {
-    display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin: 16px 0;
-  }
+  .summary-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; margin: 16px 0; }
   .sum-cell {
     background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.1);
     border-radius: 12px; padding: 10px 8px;
@@ -199,7 +254,7 @@
   .sum-val { margin-top: 3px; font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; }
   .new-best { color: #fde047; font-size: 13px; font-weight: 900; letter-spacing: 0.14em; margin-top: 6px; }
 
-  /* Garage list */
+  /* Garage */
   .bank-bar {
     display: flex; justify-content: space-between; align-items: center;
     padding: 8px 12px; margin: 10px 0 12px; border-radius: 10px;
@@ -210,13 +265,14 @@
   .bike-card {
     padding: 10px; border-radius: 12px; cursor: pointer;
     background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.12);
-    transition: border-color 0.15s, background 0.15s;
+    transition: border-color 0.15s, background 0.15s, transform 0.12s;
   }
+  .bike-card:hover { transform: translateY(-1px); }
   .bike-card.selected { border-color: #f59e0b; background: rgba(245,158,11,0.14); }
   .bike-card-top { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
   .bike-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }
   .bike-name { font-size: 13px; font-weight: 800; color: #fff; }
-  .bike-stat { font-size: 11px; color: rgba(203,213,225,0.8); margin-top: 4px; font-variant-numeric: tabular-nums; }
+  .bike-stat { font-size: 11px; color: rgba(203,213,225,0.82); margin-top: 4px; font-variant-numeric: tabular-nums; }
   .upg-list { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; text-align: left; }
   .upg-row {
     display: flex; align-items: center; justify-content: space-between; gap: 10px;
@@ -225,7 +281,7 @@
   }
   .upg-info { font-size: 12px; font-weight: 800; }
   .upg-pips { display: flex; gap: 4px; margin-top: 4px; }
-  .pip { width: 14px; height: 4px; border-radius: 2px; background: rgba(255,255,255,0.18); }
+  .pip { width: 14px; height: 4px; border-radius: 2px; background: rgba(255,255,255,0.18); transition: background 0.15s; }
   .pip.on { background: #38bdf8; }
   .upg-btn {
     padding: 6px 12px; border-radius: 8px; border: none;
@@ -234,9 +290,14 @@
   }
   .upg-btn:disabled { background: rgba(255,255,255,0.14); color: rgba(255,255,255,0.45); cursor: default; }
 
+  @media (max-width: 820px) {
+    .susp-card { display: none; }
+    .hud-bottom-row { justify-content: center; margin-bottom: 66px; }
+    .nitro-block { align-items: center; }
+  }
   @media (max-width: 640px) {
     .bike-grid { grid-template-columns: 1fr; }
-    .touch-btn { width: 54px; height: 54px; font-size: 12px; }
+    .touch-btn { width: 52px; height: 52px; font-size: 11px; }
   }
 </style>
 </head>
@@ -244,7 +305,7 @@
 <div id="gameWrap">
   <canvas id="view"></canvas>
 
-  <!-- Live HUD -->
+  <!-- Live Animated HUD -->
   <div id="hud" class="hud hidden">
     <div class="hud-top">
       <div class="stat-block">
@@ -253,8 +314,14 @@
       </div>
       <div class="right-hud stat-block">
         <div id="distVal" class="dist-val">0 m</div>
-        <div id="biomeTag" class="biome-tag">SUNLIT COAST</div>
+        <div class="biome-wrap">
+          <div id="biomeTag" class="biome-tag">SUNLIT COAST</div>
+          <div class="biome-prog"><div id="biomeProgFill" class="biome-prog-fill"></div></div>
+        </div>
         <div class="icon-row">
+          <button id="rtToggleBtn" class="hud-btn gfx-on" type="button" title="Toggle Fresnel Ray Reflections & Soft Shadows">RT ON</button>
+          <button id="hdrToggleBtn" class="hud-btn gfx-on" type="button" title="Toggle HDR Bloom & Auto-Exposure">HDR ON</button>
+          <button id="subdivToggleBtn" class="hud-btn gfx-on" type="button" title="Toggle Chaikin Subdivision Surfaces">SUBDIV ON</button>
           <button id="muteBtn" class="hud-btn" type="button">SFX ON</button>
           <button id="pauseBtn" class="hud-btn" type="button">PAUSE</button>
         </div>
@@ -264,9 +331,27 @@
     <div id="warnBanner" class="warn-banner">▲ ONCOMING TRAFFIC ▲</div>
     <div id="popup" class="popup">+200 NEAR MISS x2</div>
 
-    <div class="hud-bottom">
-      <div id="metaLine" class="hud-meta-line">NITRO • TWO-WAY</div>
-      <div class="nitro-wrap"><div id="nitroFill" class="nitro-fill"></div></div>
+    <div class="hud-bottom-row">
+      <div class="nitro-block">
+        <div id="metaLine" class="hud-meta-line">NITRO READY • TWO-WAY</div>
+        <div class="nitro-wrap"><div id="nitroFill" class="nitro-fill"></div></div>
+      </div>
+
+      <!-- Live Spring-Damper Suspension Telemetry -->
+      <div class="susp-card" aria-label="Suspension Telemetry">
+        <div class="susp-col">
+          <div class="susp-track"><div id="suspFrontFill" class="susp-fill"></div></div>
+          <span class="susp-lbl">FRT</span>
+        </div>
+        <div class="susp-col">
+          <div class="susp-track"><div id="suspRearFill" class="susp-fill"></div></div>
+          <span class="susp-lbl">REAR</span>
+        </div>
+        <div class="susp-meta">
+          <span id="suspPitchTxt">0.0°</span>
+          <span id="suspLabel" style="color:#7dd3fc;">SUSP</span>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -287,10 +372,10 @@
   <div id="titleOverlay" class="overlay">
     <div class="panel">
       <h1 class="title-logo">APEX RIDER FPP</h1>
-      <div class="title-sub">Endless 3D Highway Racer</div>
+      <div class="title-sub">HDR • Ray Reflections • Subdivision 3D</div>
       <p class="lead-copy">
-        Thread through traffic at 300 km/h from helmet view. Chain razor-close near misses to ignite Nitro,
-        ride oncoming lanes for <strong>2×</strong> score, and conquer 4 procedural biomes.
+        Thread through traffic at 300 km/h with real spring-damper suspension,
+        4-band procedural terrain, Fresnel road reflections, and live animated telemetry.
       </p>
       <div class="mode-switch" role="group" aria-label="Traffic Mode">
         <button id="modeTwoWay" class="mode-opt active" type="button">TWO-WAY • 2×</button>
@@ -367,13 +452,41 @@
   'use strict';
 
   /* =========================================================================
-   * 1. FASTNOISELITE-INSPIRED PROCEDURAL NOISE ENGINE (Deterministic Seeded)
-   *    Mirrors Assets/Scripts/Core/PureSimulation/HighwayNoiseField.cs
+   * 1. CHAIKIN SUBDIVISION SURFACE CURVE SOLVER
+   *    Smooths cockpit fairings, windshield domes, vehicles & canyon ridges.
+   * ========================================================================= */
+  function chaikinSubdivide(pts, iterations = 2, closed = true) {
+    if (!gfx.subdiv || iterations <= 0) return pts;
+    let cur = pts;
+    for (let it = 0; it < iterations; it++) {
+      const next = [];
+      const count = closed ? cur.length : cur.length - 1;
+      if (!closed) next.push(cur[0]);
+      for (let i = 0; i < count; i++) {
+        const p0 = cur[i];
+        const p1 = cur[(i + 1) % cur.length];
+        next.push([p0[0] * 0.75 + p1[0] * 0.25, p0[1] * 0.75 + p1[1] * 0.25]);
+        next.push([p0[0] * 0.25 + p1[0] * 0.75, p0[1] * 0.25 + p1[1] * 0.75]);
+      }
+      if (!closed) next.push(cur[cur.length - 1]);
+      cur = next;
+    }
+    return cur;
+  }
+
+  function traceSubdivPoly(pts, iterations = 2, closed = true) {
+    const smooth = chaikinSubdivide(pts, iterations, closed);
+    ctx.beginPath();
+    ctx.moveTo(smooth[0][0], smooth[0][1]);
+    for (let i = 1; i < smooth.length; i++) ctx.lineTo(smooth[i][0], smooth[i][1]);
+    if (closed) ctx.closePath();
+  }
+
+  /* =========================================================================
+   * 2. FASTNOISELITE-STYLE PROCEDURAL NOISE ENGINE
    * ========================================================================= */
   class FastNoise2D {
-    constructor(seed = 2026) {
-      this.seed = seed | 0;
-    }
+    constructor(seed = 2026) { this.seed = seed | 0; }
     hash2(x, y, s) {
       let h = (x * 374761393 + y * 668265263 + (s | 0) * 1442695041) | 0;
       h = Math.imul(h ^ (h >>> 13), 1274126177);
@@ -395,9 +508,7 @@
       let sum = 0, amp = 0.5, freq = 1, norm = 0;
       for (let i = 0; i < octaves; i++) {
         sum += this.value2(x * freq, y * freq, s + i * 31) * amp;
-        norm += amp;
-        amp *= 0.48;
-        freq *= 2.08;
+        norm += amp; amp *= 0.48; freq *= 2.08;
       }
       return sum / norm;
     }
@@ -405,10 +516,7 @@
       let sum = 0, amp = 0.5, freq = 1, norm = 0;
       for (let i = 0; i < octaves; i++) {
         const n = 1 - Math.abs(this.value2(x * freq, y * freq, s + i * 57));
-        sum += n * n * amp;
-        norm += amp;
-        amp *= 0.5;
-        freq *= 2.15;
+        sum += n * n * amp; norm += amp; amp *= 0.5; freq *= 2.15;
       }
       return sum / norm;
     }
@@ -419,65 +527,104 @@
       const ridge = this.ridged(wx, wy, 3, s + 101);
       return fbm + (ridge - fbm) * ridgeBlend;
     }
+    roadBump(worldZ) {
+      // Periodic asphalt expansion joints + subtle FastNoise undulation
+      const joint = Math.abs((worldZ % 18) - 9) < 0.45 ? 0.34 : 0;
+      return this.fbm(worldZ * 0.16, 4.2, 2, this.seed + 77) * 0.28 + joint;
+    }
     helmetShake(t, speedRatio, nitro) {
-      const intensity = speedRatio * speedRatio * (nitro ? 1.85 : 1.0);
-      const ft = t * (2.2 + speedRatio * 5.2 + (nitro ? 2.4 : 0));
+      const intensity = speedRatio * speedRatio * (nitro ? 1.8 : 1.0);
+      const ft = t * (2.2 + speedRatio * 5.0 + (nitro ? 2.5 : 0));
       return {
-        x: this.value2(ft, 11.7, this.seed + 606) * 14 * intensity,
-        y: this.value2(ft, 43.3, this.seed + 613) * 11 * intensity,
-        roll: this.value2(ft * 0.8, 79.1, this.seed + 619) * 0.022 * intensity
+        x: this.value2(ft, 11.7, this.seed + 606) * 12 * intensity,
+        y: this.value2(ft, 43.3, this.seed + 613) * 9 * intensity,
+        roll: this.value2(ft * 0.8, 79.1, this.seed + 619) * 0.02 * intensity
       };
     }
   }
   const noise = new FastNoise2D(2026);
 
   /* =========================================================================
-   * 2. BIOME PROFILES (Matches BiomeProfile.cs — blends every 1,500m)
+   * 3. DUAL-WHEEL SPRING-DAMPER SUSPENSION PHYSICS
+   *    Exact parity with Assets/Scripts/Core/PureSimulation/SuspensionPhysics.cs
+   * ========================================================================= */
+  class SuspensionPhysics {
+    constructor() {
+      this.frontK = 115; this.frontC = 14.5;
+      this.rearK = 105; this.rearC = 13.5;
+      this.maxTravel = 0.16;
+      this.reset();
+    }
+    reset() { this.fc = 0; this.fv = 0; this.rc = 0; this.rv = 0; }
+    addImpulse(fDv, rDv) { this.fv += fDv; this.rv += rDv; }
+    step(dt, accelG, bumpF, bumpR, leanAbs, wheelie) {
+      const h = clamp(dt, 0.0005, 0.04);
+      const wt = clamp(accelG * 0.055, -0.095, 0.095);
+      const cl = clamp(leanAbs, 0, 1) * 0.032;
+      let ft = -wt + cl + bumpF * 0.06;
+      let rt = wt + cl + bumpR * 0.06;
+      if (wheelie) { ft -= 0.075; rt += 0.065; }
+      this.fv += (-this.frontK * (this.fc - ft) - this.frontC * this.fv) * h;
+      this.fc = clamp(this.fc + this.fv * h, -this.maxTravel * 0.65, this.maxTravel);
+      this.rv += (-this.rearK * (this.rc - rt) - this.rearC * this.rv) * h;
+      this.rc = clamp(this.rc + this.rv * h, -this.maxTravel * 0.65, this.maxTravel);
+      if (Math.abs(this.fc) >= this.maxTravel * 0.99) this.fv *= 0.2;
+      if (Math.abs(this.rc) >= this.maxTravel * 0.99) this.rv *= 0.2;
+    }
+    get heave() { return -((this.fc + this.rc) * 0.5); }
+    get pitchDeg() { return (this.rc - this.fc) * 58; }
+    get frontLoad01() { return clamp((this.fc + this.maxTravel * 0.5) / (this.maxTravel * 1.5), 0, 1); }
+    get rearLoad01() { return clamp((this.rc + this.maxTravel * 0.5) / (this.maxTravel * 1.5), 0, 1); }
+  }
+  const suspension = new SuspensionPhysics();
+
+  /* =========================================================================
+   * 4. BIOME PROFILES + HDR EXPOSURE TARGETS
    * ========================================================================= */
   const BIOMES = [
     {
-      id: 'coast', name: 'SUNLIT COAST', isTunnel: false,
-      skyTop: [34, 96, 168], skyMid: [110, 174, 218], skyHor: [248, 214, 166],
-      sunCol: [255, 244, 210], sunY: 0.24,
-      fogCol: [224, 206, 184], fogDensity: 0.0022,
-      roadA: [42, 46, 54], roadB: [49, 53, 62],
-      shoulder: [188, 172, 134],
-      terrainLow: [204, 184, 136], terrainHigh: [74, 128, 78],
-      heightScale: 13, ridgeBlend: 0.18, warpAmp: 0.45,
-      propType: 'palm', propColor: [44, 98, 56], trunkColor: [116, 86, 58]
+      id: 'coast', name: 'SUNLIT COAST', isTunnel: false, exposure: 1.0,
+      skyTop: [28, 92, 168], skyMid: [108, 174, 222], skyHor: [250, 212, 162],
+      sunCol: [255, 246, 214], sunY: 0.24, sunDirX: 0.42,
+      fogCol: [226, 206, 182], fogDensity: 0.0021,
+      roadA: [38, 43, 52], roadB: [45, 50, 60],
+      shoulder: [192, 174, 134],
+      terrainLow: [206, 184, 136], terrainMid: [148, 152, 98], terrainHigh: [64, 118, 72], peakCol: [110, 138, 132],
+      heightScale: 16, ridgeBlend: 0.22, warpAmp: 0.48,
+      propType: 'palm', propColor: [42, 98, 56], trunkColor: [116, 86, 58]
     },
     {
-      id: 'canyon', name: 'RED CANYON', isTunnel: false,
-      skyTop: [72, 42, 48], skyMid: [168, 92, 66], skyHor: [244, 168, 108],
-      sunCol: [255, 206, 140], sunY: 0.30,
-      fogCol: [220, 148, 104], fogDensity: 0.0029,
-      roadA: [48, 44, 46], roadB: [56, 50, 52],
-      shoulder: [176, 106, 68],
-      terrainLow: [152, 74, 44], terrainHigh: [218, 122, 68],
-      heightScale: 28, ridgeBlend: 0.82, warpAmp: 1.05,
+      id: 'canyon', name: 'RED CANYON', isTunnel: false, exposure: 1.04,
+      skyTop: [68, 38, 48], skyMid: [168, 90, 62], skyHor: [248, 170, 108],
+      sunCol: [255, 210, 142], sunY: 0.29, sunDirX: -0.35,
+      fogCol: [222, 146, 102], fogDensity: 0.0028,
+      roadA: [46, 42, 44], roadB: [54, 49, 52],
+      shoulder: [176, 102, 64],
+      terrainLow: [142, 66, 40], terrainMid: [188, 92, 52], terrainHigh: [226, 128, 74], peakCol: [168, 86, 58],
+      heightScale: 32, ridgeBlend: 0.85, warpAmp: 1.12,
       propType: 'rock', propColor: [148, 68, 44], trunkColor: [120, 54, 34]
     },
     {
-      id: 'tunnel', name: 'MIDNIGHT TUNNEL', isTunnel: true,
-      skyTop: [8, 12, 22], skyMid: [14, 22, 36], skyHor: [26, 40, 62],
-      sunCol: [140, 210, 255], sunY: 0.40,
-      fogCol: [14, 20, 32], fogDensity: 0.0046,
-      roadA: [30, 34, 42], roadB: [36, 42, 52],
-      shoulder: [60, 68, 82],
-      terrainLow: [28, 34, 46], terrainHigh: [56, 70, 92],
-      heightScale: 18, ridgeBlend: 0.40, warpAmp: 0.3,
+      id: 'tunnel', name: 'MIDNIGHT TUNNEL', isTunnel: true, exposure: 1.24,
+      skyTop: [6, 10, 20], skyMid: [12, 20, 34], skyHor: [24, 38, 60],
+      sunCol: [140, 214, 255], sunY: 0.40, sunDirX: 0.0,
+      fogCol: [14, 22, 36], fogDensity: 0.0044,
+      roadA: [26, 32, 42], roadB: [32, 38, 50],
+      shoulder: [56, 66, 82],
+      terrainLow: [24, 32, 44], terrainMid: [38, 50, 68], terrainHigh: [56, 74, 96], peakCol: [70, 88, 114],
+      heightScale: 20, ridgeBlend: 0.42, warpAmp: 0.35,
       propType: 'lamp', propColor: [255, 212, 120], trunkColor: [70, 78, 92]
     },
     {
-      id: 'alpine', name: 'ALPINE DUSK', isTunnel: false,
-      skyTop: [26, 36, 62], skyMid: [76, 86, 122], skyHor: [224, 152, 134],
-      sunCol: [252, 186, 152], sunY: 0.34,
-      fogCol: [108, 114, 146], fogDensity: 0.0031,
-      roadA: [38, 42, 52], roadB: [46, 52, 64],
-      shoulder: [120, 132, 148],
-      terrainLow: [58, 74, 90], terrainHigh: [220, 228, 240],
-      heightScale: 34, ridgeBlend: 0.94, warpAmp: 1.1,
-      propType: 'pine', propColor: [38, 68, 62], trunkColor: [72, 56, 46]
+      id: 'alpine', name: 'ALPINE DUSK', isTunnel: false, exposure: 1.12,
+      skyTop: [22, 34, 62], skyMid: [72, 84, 124], skyHor: [228, 152, 134],
+      sunCol: [255, 192, 156], sunY: 0.34, sunDirX: 0.28,
+      fogCol: [108, 114, 148], fogDensity: 0.0030,
+      roadA: [36, 40, 50], roadB: [44, 50, 62],
+      shoulder: [122, 134, 150],
+      terrainLow: [54, 72, 88], terrainMid: [86, 104, 122], terrainHigh: [188, 198, 216], peakCol: [236, 242, 250],
+      heightScale: 38, ridgeBlend: 0.94, warpAmp: 1.15,
+      propType: 'pine', propColor: [36, 68, 60], trunkColor: [72, 56, 46]
     }
   ];
 
@@ -492,8 +639,8 @@
   ];
   const rgbStr = (c, a = 1) => a === 1 ? `rgb(${c[0]},${c[1]},${c[2]})` : `rgba(${c[0]},${c[1]},${c[2]},${a})`;
 
-  function evalBiome(dist) {
-    const safe = Math.max(0, dist);
+  function evalBiome(d) {
+    const safe = Math.max(0, d);
     const cycle = Math.floor(safe / BIOME_LEN);
     const local = safe - cycle * BIOME_LEN;
     const cur = BIOMES[cycle % BIOMES.length];
@@ -504,21 +651,25 @@
       t = r * r * (3 - 2 * r);
     }
     return {
-      cur, nxt, t, loop: Math.floor(cycle / BIOMES.length),
+      cur, nxt, t, progress01: local / BIOME_LEN, loop: Math.floor(cycle / BIOMES.length),
       name: t < 0.5 ? cur.name : nxt.name,
       isTunnel: (t < 0.5 ? cur : nxt).isTunnel,
+      exposure: lerp(cur.exposure, nxt.exposure, t),
       skyTop: lerpRGB(cur.skyTop, nxt.skyTop, t),
       skyMid: lerpRGB(cur.skyMid, nxt.skyMid, t),
       skyHor: lerpRGB(cur.skyHor, nxt.skyHor, t),
       sunCol: lerpRGB(cur.sunCol, nxt.sunCol, t),
       sunY: lerp(cur.sunY, nxt.sunY, t),
+      sunDirX: lerp(cur.sunDirX, nxt.sunDirX, t),
       fogCol: lerpRGB(cur.fogCol, nxt.fogCol, t),
       fogDensity: lerp(cur.fogDensity, nxt.fogDensity, t),
       roadA: lerpRGB(cur.roadA, nxt.roadA, t),
       roadB: lerpRGB(cur.roadB, nxt.roadB, t),
       shoulder: lerpRGB(cur.shoulder, nxt.shoulder, t),
       terrainLow: lerpRGB(cur.terrainLow, nxt.terrainLow, t),
+      terrainMid: lerpRGB(cur.terrainMid, nxt.terrainMid, t),
       terrainHigh: lerpRGB(cur.terrainHigh, nxt.terrainHigh, t),
+      peakCol: lerpRGB(cur.peakCol, nxt.peakCol, t),
       heightScale: lerp(cur.heightScale, nxt.heightScale, t),
       ridgeBlend: lerp(cur.ridgeBlend, nxt.ridgeBlend, t),
       warpAmp: lerp(cur.warpAmp, nxt.warpAmp, t),
@@ -530,13 +681,13 @@
   }
 
   /* =========================================================================
-   * 3. BIKES & PERSISTENT GARAGE SAVE (Matches GDD §8)
+   * 5. BIKES, GRAPHICS SETTINGS & SAVE
    * ========================================================================= */
   const BIKES = [
-    { id: 'metro_250', name: 'Metro 250', cost: 0, topSpeed: 205, latSpeed: 10.6, brake: 120, nitroBonus: 68, accent: '#f97316', cowl: '#1f2937' },
-    { id: 'vortex_600', name: 'Vortex 600', cost: 3500, topSpeed: 252, latSpeed: 11.4, brake: 132, nitroBonus: 78, accent: '#0ea5e9', cowl: '#172030' },
-    { id: 'apex_rr_1000', name: 'Apex RR 1000', cost: 12000, topSpeed: 308, latSpeed: 12.2, brake: 148, nitroBonus: 90, accent: '#ef4444', cowl: '#18181b' },
-    { id: 'hyper_x', name: 'Hyper-X Proto', cost: 35000, topSpeed: 365, latSpeed: 13.4, brake: 168, nitroBonus: 108, accent: '#22c55e', cowl: '#111827' }
+    { id: 'metro_250', name: 'Metro 250', cost: 0, topSpeed: 205, latSpeed: 10.6, brake: 120, nitroBonus: 68, accent: '#f97316', cowl: '#1b2432' },
+    { id: 'vortex_600', name: 'Vortex 600', cost: 3500, topSpeed: 252, latSpeed: 11.4, brake: 132, nitroBonus: 78, accent: '#0ea5e9', cowl: '#152033' },
+    { id: 'apex_rr_1000', name: 'Apex RR 1000', cost: 12000, topSpeed: 308, latSpeed: 12.2, brake: 148, nitroBonus: 90, accent: '#ef4444', cowl: '#18181c' },
+    { id: 'hyper_x', name: 'Hyper-X Proto', cost: 35000, topSpeed: 365, latSpeed: 13.4, brake: 168, nitroBonus: 108, accent: '#22c55e', cowl: '#101826' }
   ];
   const SAVE_KEY = 'apex_rider_fpp_save_v1';
   const defaultSave = () => ({
@@ -557,12 +708,14 @@
   function persistSave() {
     try { localStorage.setItem(SAVE_KEY, JSON.stringify(save)); } catch {}
   }
-  function getActiveBike() {
-    return BIKES.find(b => b.id === save.selected) || BIKES[0];
-  }
+  const getActiveBike = () => BIKES.find(b => b.id === save.selected) || BIKES[0];
+
+  // Live Graphics Toggles (RT Reflections, HDR Bloom, Subdivision Surfaces)
+  const gfx = { rt: true, hdr: true, subdiv: true };
+  let currentExposure = 1.0;
 
   /* =========================================================================
-   * 4. PROCEDURAL WEB AUDIO ENGINE (6-Speed RPM, Wind, Doppler Near-Miss)
+   * 6. PROCEDURAL WEB AUDIO ENGINE
    * ========================================================================= */
   class AudioEngine {
     constructor() { this.ctx = null; this.ready = false; }
@@ -575,44 +728,24 @@
       if (!AC) return;
       try {
         this.ctx = new AC();
-        // Engine dual oscillator
-        this.engGain = this.ctx.createGain();
-        this.engGain.gain.value = 0.0;
-        this.engFilter = this.ctx.createBiquadFilter();
-        this.engFilter.type = 'lowpass';
-        this.engFilter.frequency.value = 420;
-        this.osc1 = this.ctx.createOscillator();
-        this.osc1.type = 'sawtooth';
-        this.osc2 = this.ctx.createOscillator();
-        this.osc2.type = 'triangle';
-        this.osc1.connect(this.engFilter);
-        this.osc2.connect(this.engFilter);
-        this.engFilter.connect(this.engGain);
-        this.engGain.connect(this.ctx.destination);
-        this.osc1.start();
-        this.osc2.start();
+        this.engGain = this.ctx.createGain(); this.engGain.gain.value = 0;
+        this.engFilter = this.ctx.createBiquadFilter(); this.engFilter.type = 'lowpass'; this.engFilter.frequency.value = 420;
+        this.osc1 = this.ctx.createOscillator(); this.osc1.type = 'sawtooth';
+        this.osc2 = this.ctx.createOscillator(); this.osc2.type = 'triangle';
+        this.osc1.connect(this.engFilter); this.osc2.connect(this.engFilter);
+        this.engFilter.connect(this.engGain); this.engGain.connect(this.ctx.destination);
+        this.osc1.start(); this.osc2.start();
 
-        // Reusable white noise buffer
         const bufLen = this.ctx.sampleRate * 1.5;
         this.noiseBuf = this.ctx.createBuffer(1, bufLen, this.ctx.sampleRate);
         const data = this.noiseBuf.getChannelData(0);
         for (let i = 0; i < bufLen; i++) data[i] = Math.random() * 2 - 1;
 
-        // Wind noise loop
-        this.windSrc = this.ctx.createBufferSource();
-        this.windSrc.buffer = this.noiseBuf;
-        this.windSrc.loop = true;
-        this.windFilter = this.ctx.createBiquadFilter();
-        this.windFilter.type = 'bandpass';
-        this.windFilter.frequency.value = 600;
-        this.windFilter.Q.value = 0.7;
-        this.windGain = this.ctx.createGain();
-        this.windGain.gain.value = 0.0;
-        this.windSrc.connect(this.windFilter);
-        this.windFilter.connect(this.windGain);
-        this.windGain.connect(this.ctx.destination);
+        this.windSrc = this.ctx.createBufferSource(); this.windSrc.buffer = this.noiseBuf; this.windSrc.loop = true;
+        this.windFilter = this.ctx.createBiquadFilter(); this.windFilter.type = 'bandpass'; this.windFilter.frequency.value = 600; this.windFilter.Q.value = 0.7;
+        this.windGain = this.ctx.createGain(); this.windGain.gain.value = 0;
+        this.windSrc.connect(this.windFilter); this.windFilter.connect(this.windGain); this.windGain.connect(this.ctx.destination);
         this.windSrc.start();
-
         this.ready = true;
       } catch {}
     }
@@ -631,92 +764,64 @@
       this.osc2.frequency.setTargetAtTime(baseHz * 1.99, now, 0.04);
       this.engFilter.frequency.setTargetAtTime(280 + rpm * 650 + (nitro ? 450 : 0), now, 0.05);
       this.engGain.gain.setTargetAtTime(nitro ? 0.08 : 0.048 + speedRatio * 0.025, now, 0.06);
-
       this.windFilter.frequency.setTargetAtTime(420 + speedRatio * 1400 + (nitro ? 700 : 0), now, 0.08);
       this.windGain.gain.setTargetAtTime(0.015 + speedRatio * speedRatio * (nitro ? 0.14 : 0.085), now, 0.08);
     }
     playWhoosh(panSide = 0, relSpeed = 40) {
       if (!this.ready || save.muted || !this.noiseBuf) return;
       const now = this.ctx.currentTime;
-      const src = this.ctx.createBufferSource();
-      src.buffer = this.noiseBuf;
-      const filter = this.ctx.createBiquadFilter();
-      filter.type = 'bandpass';
-      filter.Q.value = 1.6;
-      const startFreq = clamp(650 + relSpeed * 18, 650, 2600);
-      filter.frequency.setValueAtTime(startFreq, now);
+      const src = this.ctx.createBufferSource(); src.buffer = this.noiseBuf;
+      const filter = this.ctx.createBiquadFilter(); filter.type = 'bandpass'; filter.Q.value = 1.6;
+      filter.frequency.setValueAtTime(clamp(650 + relSpeed * 18, 650, 2600), now);
       filter.frequency.exponentialRampToValueAtTime(220, now + 0.34);
-
       const gain = this.ctx.createGain();
-      gain.gain.setValueAtTime(0.001, now);
-      gain.gain.linearRampToValueAtTime(0.24, now + 0.05);
-      gain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
-
+      gain.gain.setValueAtTime(0.001, now); gain.gain.linearRampToValueAtTime(0.24, now + 0.05); gain.gain.exponentialRampToValueAtTime(0.001, now + 0.34);
       if (this.ctx.createStereoPanner) {
-        const pan = this.ctx.createStereoPanner();
-        pan.pan.value = clamp(panSide, -0.85, 0.85);
+        const pan = this.ctx.createStereoPanner(); pan.pan.value = clamp(panSide, -0.85, 0.85);
         src.connect(filter); filter.connect(gain); gain.connect(pan); pan.connect(this.ctx.destination);
-      } else {
-        src.connect(filter); filter.connect(gain); gain.connect(this.ctx.destination);
-      }
+      } else { src.connect(filter); filter.connect(gain); gain.connect(this.ctx.destination); }
       src.start(now); src.stop(now + 0.36);
     }
     playScrape() {
       if (!this.ready || save.muted || !this.noiseBuf) return;
       const now = this.ctx.currentTime;
-      const src = this.ctx.createBufferSource();
-      src.buffer = this.noiseBuf;
-      const filter = this.ctx.createBiquadFilter();
-      filter.type = 'highpass'; filter.frequency.value = 1800;
-      const g = this.ctx.createGain();
-      g.gain.setValueAtTime(0.08, now); g.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
-      src.connect(filter); filter.connect(g); g.connect(this.ctx.destination);
+      const src = this.ctx.createBufferSource(); src.buffer = this.noiseBuf;
+      const f = this.ctx.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 1800;
+      const g = this.ctx.createGain(); g.gain.setValueAtTime(0.08, now); g.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+      src.connect(f); f.connect(g); g.connect(this.ctx.destination);
       src.start(now); src.stop(now + 0.1);
     }
     playNitroIgnite() {
       if (!this.ready || save.muted) return;
       const now = this.ctx.currentTime;
-      const osc = this.ctx.createOscillator();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(140, now);
-      osc.frequency.exponentialRampToValueAtTime(48, now + 0.24);
-      const g = this.ctx.createGain();
-      g.gain.setValueAtTime(0.18, now); g.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+      const osc = this.ctx.createOscillator(); osc.type = 'sine';
+      osc.frequency.setValueAtTime(140, now); osc.frequency.exponentialRampToValueAtTime(48, now + 0.24);
+      const g = this.ctx.createGain(); g.gain.setValueAtTime(0.18, now); g.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
       osc.connect(g); g.connect(this.ctx.destination);
       osc.start(now); osc.stop(now + 0.28);
     }
     playCrash() {
       if (!this.ready || save.muted || !this.noiseBuf) return;
       const now = this.ctx.currentTime;
-      const osc = this.ctx.createOscillator();
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(110, now);
-      osc.frequency.exponentialRampToValueAtTime(28, now + 0.45);
-      const og = this.ctx.createGain();
-      og.gain.setValueAtTime(0.32, now); og.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
-      osc.connect(og); og.connect(this.ctx.destination);
-      osc.start(now); osc.stop(now + 0.5);
-
-      const src = this.ctx.createBufferSource();
-      src.buffer = this.noiseBuf;
-      const f = this.ctx.createBiquadFilter();
-      f.type = 'lowpass'; f.frequency.setValueAtTime(2400, now); f.frequency.exponentialRampToValueAtTime(180, now + 0.55);
-      const ng = this.ctx.createGain();
-      ng.gain.setValueAtTime(0.30, now); ng.gain.exponentialRampToValueAtTime(0.001, now + 0.6);
-      src.connect(f); f.connect(ng); ng.connect(this.ctx.destination);
-      src.start(now); src.stop(now + 0.62);
+      const osc = this.ctx.createOscillator(); osc.type = 'sine';
+      osc.frequency.setValueAtTime(110, now); osc.frequency.exponentialRampToValueAtTime(28, now + 0.45);
+      const og = this.ctx.createGain(); og.gain.setValueAtTime(0.32, now); og.gain.exponentialRampToValueAtTime(0.001, now + 0.48);
+      osc.connect(og); og.connect(this.ctx.destination); osc.start(now); osc.stop(now + 0.5);
+      const src = this.ctx.createBufferSource(); src.buffer = this.noiseBuf;
+      const f = this.ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.setValueAtTime(2400, now); f.frequency.exponentialRampToValueAtTime(180, now + 0.55);
+      const ng = this.ctx.createGain(); ng.gain.setValueAtTime(0.30, now); ng.gain.exponentialRampToValueAtTime(0.001, now + 0.6);
+      src.connect(f); f.connect(ng); ng.connect(this.ctx.destination); src.start(now); src.stop(now + 0.62);
     }
   }
   const audio = new AudioEngine();
 
   /* =========================================================================
-   * 5. TRAFFIC WAVE PLANNER (Matches TrafficWavePlanner.cs — fair safe lane)
+   * 7. TRAFFIC WAVE PLANNER
    * ========================================================================= */
   const LANE_COUNT = 4;
   const LANE_WIDTH = 3.5;
-  const ROAD_HALF_W = (LANE_COUNT * LANE_WIDTH) * 0.5; // 7.0m
+  const ROAD_HALF_W = (LANE_COUNT * LANE_WIDTH) * 0.5;
   const laneCenterX = idx => -ROAD_HALF_W + (idx + 0.5) * LANE_WIDTH;
-
   const ARCHETYPES = [
     { name: 'Compact', w: 1.72, h: 1.38, l: 3.6, baseKmh: 78 },
     { name: 'Sedan',   w: 1.88, h: 1.44, l: 4.4, baseKmh: 84 },
@@ -729,11 +834,9 @@
     [214, 58, 52], [44, 114, 212], [234, 182, 36],
     [52, 168, 116], [228, 232, 238], [86, 94, 112], [234, 112, 42]
   ];
-
   let safeLaneCursor = 2;
   function planWave(dist, densityMult, twoWay) {
-    const step = Math.floor(Math.random() * 3) - 1;
-    safeLaneCursor = clamp(safeLaneCursor + step, 0, LANE_COUNT - 1);
+    safeLaneCursor = clamp(safeLaneCursor + (Math.floor(Math.random() * 3) - 1), 0, LANE_COUNT - 1);
     const fillChance = Math.min(0.82, 0.46 + (densityMult - 1) * 0.25 + (dist / 12000) * 0.2);
     const wave = [];
     for (let lane = 0; lane < LANE_COUNT; lane++) {
@@ -741,22 +844,20 @@
       if (Math.random() > fillChance) continue;
       const oncoming = twoWay && lane < LANE_COUNT / 2;
       const r = Math.random();
-      let archIdx = 1;
-      if (dist < 450) archIdx = r < 0.35 ? 0 : (r < 0.72 ? 1 : 2);
-      else archIdx = r < 0.22 ? 0 : (r < 0.48 ? 1 : (r < 0.68 ? 2 : (r < 0.82 ? 3 : (r < 0.92 ? 4 : 5))));
+      const archIdx = dist < 450
+        ? (r < 0.35 ? 0 : (r < 0.72 ? 1 : 2))
+        : (r < 0.22 ? 0 : (r < 0.48 ? 1 : (r < 0.68 ? 2 : (r < 0.82 ? 3 : (r < 0.92 ? 4 : 5)))));
       const arch = ARCHETYPES[archIdx];
       let willChange = !oncoming && archIdx <= 3 && Math.random() < 0.22;
       let targetLane = lane;
       if (willChange) {
         const cand = lane + (Math.random() < 0.5 ? -1 : 1);
-        if (cand >= 0 && cand < LANE_COUNT && cand !== safeLaneCursor && !(twoWay && cand < LANE_COUNT / 2)) {
-          targetLane = cand;
-        } else willChange = false;
+        if (cand >= 0 && cand < LANE_COUNT && cand !== safeLaneCursor && !(twoWay && cand < LANE_COUNT / 2)) targetLane = cand;
+        else willChange = false;
       }
-      const speedKmh = arch.baseKmh + (Math.random() * 14 - 7) + (oncoming ? 10 : 0);
       wave.push({
         lane, targetLane, willChange, telegraph: 1.25, changing: false, blinkPhase: 0,
-        arch, oncoming, speedKmh,
+        arch, oncoming, speedKmh: arch.baseKmh + (Math.random() * 14 - 7) + (oncoming ? 10 : 0),
         x: laneCenterX(lane), zOffset: Math.random() * 12 - 6,
         color: CAR_PALETTE[Math.floor(Math.random() * CAR_PALETTE.length)],
         nearMissDone: false
@@ -764,12 +865,10 @@
     }
     if (wave.length === 0) {
       const l = (safeLaneCursor + 1) % LANE_COUNT;
-      const arch = ARCHETYPES[1];
       wave.push({
         lane: l, targetLane: l, willChange: false, telegraph: 0, changing: false, blinkPhase: 0,
-        arch, oncoming: twoWay && l < LANE_COUNT / 2, speedKmh: 82,
-        x: laneCenterX(l), zOffset: 0,
-        color: CAR_PALETTE[Math.floor(Math.random() * CAR_PALETTE.length)],
+        arch: ARCHETYPES[1], oncoming: twoWay && l < LANE_COUNT / 2, speedKmh: 82,
+        x: laneCenterX(l), zOffset: 0, color: CAR_PALETTE[Math.floor(Math.random() * CAR_PALETTE.length)],
         nearMissDone: false
       });
     }
@@ -777,7 +876,7 @@
   }
 
   /* =========================================================================
-   * 6. GAME STATE & INPUT
+   * 8. CANVAS & GAME STATE
    * ========================================================================= */
   const canvas = document.getElementById('view');
   const ctx = canvas.getContext('2d');
@@ -793,110 +892,84 @@
   window.addEventListener('resize', resize);
   resize();
 
-  let state = 'title'; // 'title' | 'playing' | 'paused' | 'crashed'
-  let runTime = 0;
-  let dist = 0;
-  let score = 0;
-  let oncomingDist = 0;
-  let wheelieSec = 0;
-  let nearMisses = 0;
-  let combo = 1;
-  let maxCombo = 1;
-  let comboTimer = 0;
-  let nitro = 0.35;
-  let nitroLatched = false;
-  let speedKmh = 95;
-  let bikeX = 1.75;
-  let latVel = 0;
-  let lean = 0;
-  let pitch = 0;
-  let isWheelie = false;
-  let isBraking = false;
-  let isNitro = false;
-  let scrapeCooldown = 0;
-  let impulse = 0;
-  let crashTime = 0;
-  let popupTimer = 0;
-  let distSinceWave = 0;
-  let vehicles = [];
-  let particles = [];
-  let speedLines = [];
-  let garageReturnTo = 'title';
+  // Animated sky clouds
+  const clouds = Array.from({ length: 8 }, (_, i) => ({
+    x: (i / 8) * 1.4 - 0.2,
+    y: 0.08 + (i % 3) * 0.08,
+    w: 0.14 + (i % 4) * 0.05,
+    h: 0.032 + (i % 2) * 0.015,
+    spd: 0.004 + (i % 3) * 0.0025
+  }));
+
+  let state = 'title';
+  let runTime = 0, dist = 0, score = 0, oncomingDist = 0, wheelieSec = 0;
+  let nearMisses = 0, combo = 1, maxCombo = 1, comboTimer = 0, lastComboShown = 1;
+  let nitro = 0.35, nitroLatched = false;
+  let speedKmh = 98, prevSpeedKmh = 98;
+  let bikeX = 1.75, latVel = 0, lean = 0, leverSqueeze = 0, nitroGlowAnim = 0;
+  let isWheelie = false, isBraking = false, isNitro = false;
+  let scrapeCooldown = 0, impulse = 0, crashTime = 0, distSinceWave = 0;
+  let vehicles = [], particles = [], speedLines = [], garageReturnTo = 'title';
 
   const keys = { left: false, right: false, up: false, down: false, nitro: false, wheelie: false };
   const touch = { left: false, right: false, brake: false, nitro: false, wheelie: false };
 
   function resetRun() {
     runTime = 0; dist = 0; score = 0; oncomingDist = 0; wheelieSec = 0;
-    nearMisses = 0; combo = 1; maxCombo = 1; comboTimer = 0;
+    nearMisses = 0; combo = 1; maxCombo = 1; comboTimer = 0; lastComboShown = 1;
     nitro = 0.35; nitroLatched = false;
-    bikeX = 1.75; latVel = 0; lean = 0; pitch = 0;
-    speedKmh = 98; isWheelie = false; isBraking = false; isNitro = false;
-    scrapeCooldown = 0; impulse = 0; crashTime = 0; popupTimer = 0;
+    bikeX = 1.75; latVel = 0; lean = 0; leverSqueeze = 0; nitroGlowAnim = 0;
+    speedKmh = 98; prevSpeedKmh = 98; isWheelie = false; isBraking = false; isNitro = false;
+    scrapeCooldown = 0; impulse = 0; crashTime = 0;
     distSinceWave = 0; vehicles = []; particles = []; speedLines = [];
+    suspension.reset();
     safeLaneCursor = 2;
-    spawnWaveAt(92);
-    spawnWaveAt(150);
-    spawnWaveAt(208);
+    spawnWaveAt(92); spawnWaveAt(150); spawnWaveAt(208);
   }
 
   function spawnWaveAt(baseZ) {
     const b = evalBiome(dist);
-    const wave = planWave(dist, b.densityMult, save.twoWay);
-    for (const v of wave) {
+    for (const v of planWave(dist, b.densityMult, save.twoWay)) {
       v.z = baseZ + v.zOffset;
       vehicles.push(v);
     }
   }
 
-  function spawnSparks(sx, sy, count, col = '#fbbf24', speed = 420) {
+  function spawnSparks(sx, sy, count, col = '#fbbf24', speed = 440) {
     for (let i = 0; i < count; i++) {
       const ang = Math.random() * Math.PI * 2;
-      const spd = (0.35 + Math.random() * 0.9) * speed;
+      const spd = (0.35 + Math.random() * 0.95) * speed;
       particles.push({
-        x: sx, y: sy,
-        vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd - 90,
-        life: 0.28 + Math.random() * 0.32, maxLife: 0.55,
-        size: 2 + Math.random() * 3.5, color: col
+        x: sx, y: sy, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd - 95,
+        life: 0.28 + Math.random() * 0.34, maxLife: 0.56,
+        size: 2 + Math.random() * 3.8, color: col
       });
     }
   }
 
-  /* =========================================================================
-   * 7. PROJECTION HELPER & 3D DRAWING PRIMITIVES
-   * ========================================================================= */
   const MAX_DRAW_Z = 280;
   function makeCamera(speedRatio, shake) {
     const baseFovScale = H * 0.86;
-    const fovFactor = isNitro ? 0.80 : lerp(1.02, 0.85, speedRatio * speedRatio);
+    const fovFactor = isNitro ? 0.80 : lerp(1.02, 0.84, speedRatio * speedRatio);
     const focal = baseFovScale * fovFactor;
-    const camY = 1.48 + (pitch > 0 ? pitch * 0.015 : 0) + shake.y * 0.004;
-    const horizonY = H * 0.43 + pitch * (H * 0.0075) + shake.y * 0.6;
-    const roll = -lean * 0.22 + shake.roll;
-    return { focal, camY, horizonY, roll, cx: W * 0.5 + shake.x };
+    const pitchDeg = suspension.pitchDeg + (isWheelie ? 11.5 : 0);
+    const camY = 1.48 + suspension.heave * 0.95 + (pitchDeg > 0 ? pitchDeg * 0.014 : 0) + shake.y * 0.004;
+    const horizonY = H * 0.43 + pitchDeg * (H * 0.0068) + shake.y * 0.55;
+    const roll = -lean * 0.21 + shake.roll;
+    return { focal, camY, horizonY, roll, cx: W * 0.5 + shake.x, pitchDeg };
   }
 
   function proj(wx, wy, wz, cam) {
     if (wz <= 0.35) return null;
     const inv = cam.focal / wz;
-    const rx = wx - bikeX;
-    const ry = wy - cam.camY;
-    return {
-      x: cam.cx + rx * inv,
-      y: cam.horizonY - ry * inv,
-      s: inv
-    };
+    return { x: cam.cx + (wx - bikeX) * inv, y: cam.horizonY - (wy - cam.camY) * inv, s: inv };
   }
 
   function drawQuad(x1, y1, x2, y2, x3, y3, x4, y4, fill) {
     ctx.fillStyle = fill;
     ctx.beginPath();
-    ctx.moveTo(x1, y1);
-    ctx.lineTo(x2, y2);
-    ctx.lineTo(x3, y3);
-    ctx.lineTo(x4, y4);
-    ctx.closePath();
-    ctx.fill();
+    ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.lineTo(x3, y3); ctx.lineTo(x4, y4);
+    ctx.closePath(); ctx.fill();
   }
 
   function fogBlend(col, fogCol, z, density) {
@@ -904,11 +977,23 @@
     return lerpRGB(col, fogCol, f);
   }
 
+  function applyExposure(col, exp) {
+    return [
+      clamp(Math.round(col[0] * exp), 0, 255),
+      clamp(Math.round(col[1] * exp), 0, 255),
+      clamp(Math.round(col[2] * exp), 0, 255)
+    ];
+  }
+
   /* =========================================================================
-   * 8. MAIN SIMULATION UPDATE
+   * 9. MAIN SIMULATION STEP
    * ========================================================================= */
   function step(dt) {
     runTime += dt;
+    for (const c of clouds) {
+      c.x += c.spd * dt;
+      if (c.x > 1.35) c.x = -0.3;
+    }
     if (state === 'paused') return;
 
     const bike = getActiveBike();
@@ -916,17 +1001,20 @@
     const nitroBonus = bike.nitroBonus + save.upg.nitro * 8;
     const latSpeed = bike.latSpeed + save.upg.handling * 0.8;
     const brakeDecel = bike.brake + save.upg.brake * 14;
+    const biome = evalBiome(dist);
+
+    // Smooth HDR Auto-Exposure adaptation
+    const targetExp = gfx.hdr ? biome.exposure : 1.0;
+    currentExposure += (targetExp - currentExposure) * (1 - Math.exp(-2.8 * dt));
 
     if (state === 'title') {
-      // Live scenic auto-cruise behind the title panel
       speedKmh = 128;
       bikeX = Math.sin(runTime * 0.42) * 2.1;
       lean = Math.cos(runTime * 0.42) * 0.35;
-      pitch = 0.8;
       isNitro = false; isWheelie = false; isBraking = false;
       const moveZ = (speedKmh / 3.6) * dt;
-      dist += moveZ;
-      distSinceWave += moveZ;
+      dist += moveZ; distSinceWave += moveZ;
+      suspension.step(dt, 0.08, noise.roadBump(dist), noise.roadBump(dist - 1.4), Math.abs(lean), false);
       if (distSinceWave > 52) { distSinceWave = 0; spawnWaveAt(230); }
       for (let i = vehicles.length - 1; i >= 0; i--) {
         const v = vehicles[i];
@@ -940,6 +1028,7 @@
     if (state === 'crashed') {
       crashTime += dt;
       speedKmh = Math.max(0, speedKmh - 190 * dt);
+      suspension.step(dt, -1.6, 0.25, 0.1, 0.8, false);
       updateParticles(dt);
       audio.update(0, false, false);
       return;
@@ -954,33 +1043,34 @@
 
     isBraking = brakeIn;
     isWheelie = wheelieHeld && !brakeIn && speedKmh >= 85;
+    leverSqueeze = lerp(leverSqueeze, brakeIn ? 1 : 0, 1 - Math.exp(-16 * dt));
 
     if (nitroHeld) {
       if (nitroLatched || nitro >= 0.15) nitroLatched = nitro > 0.01;
-    } else {
-      nitroLatched = false;
-    }
+    } else nitroLatched = false;
     const wasNitro = isNitro;
     isNitro = nitroLatched && !brakeIn;
-    if (isNitro && !wasNitro) audio.playNitroIgnite();
+    if (isNitro && !wasNitro) { audio.playNitroIgnite(); suspension.addImpulse(-0.32, 0.44); }
+    nitroGlowAnim = lerp(nitroGlowAnim, isNitro ? 1 : 0, 1 - Math.exp(-10 * dt));
 
-    // Speed
+    prevSpeedKmh = speedKmh;
     const targetTop = isNitro ? maxSpeed + nitroBonus : maxSpeed;
-    if (brakeIn) {
-      speedKmh = Math.max(52, speedKmh - brakeDecel * dt);
-    } else if (gasIn || isNitro) {
-      speedKmh = Math.min(targetTop, speedKmh + (isNitro ? 105 : 54) * dt);
-    } else {
+    if (brakeIn) speedKmh = Math.max(52, speedKmh - brakeDecel * dt);
+    else if (gasIn || isNitro) speedKmh = Math.min(targetTop, speedKmh + (isNitro ? 105 : 54) * dt);
+    else {
       const cruise = Math.max(92, maxSpeed * 0.62);
       speedKmh += (cruise - speedKmh) * clamp(dt * 1.4, 0, 1);
     }
+
+    // Dual-wheel Spring-Damper Suspension Physics driven by real longitudinal G + FastNoise bumps
+    const accelG = clamp(((speedKmh - prevSpeedKmh) / 3.6) / Math.max(0.001, dt) / 9.81, -2.0, 2.0);
+    suspension.step(dt, accelG, noise.roadBump(dist), noise.roadBump(dist - 1.45), Math.abs(lean), isWheelie);
 
     // Steering & lean
     const effLat = isWheelie ? latSpeed * 0.54 : latSpeed;
     latVel = lerp(latVel, steerIn * effLat, 1 - Math.exp(-11 * dt));
     bikeX += latVel * dt;
 
-    // Guardrail scrape clamp
     const maxLat = ROAD_HALF_W - 0.68;
     if (scrapeCooldown > 0) scrapeCooldown -= dt;
     if (bikeX < -maxLat || bikeX > maxLat) {
@@ -991,17 +1081,14 @@
       if (scrapeCooldown <= 0) {
         scrapeCooldown = 0.14;
         impulse = Math.max(impulse, 0.35);
+        suspension.addImpulse(0.46, 0.38);
         audio.playScrape();
-        spawnSparks(side < 0 ? W * 0.24 : W * 0.76, H * 0.68, 12, '#fde047', 380);
+        spawnSparks(side < 0 ? W * 0.24 : W * 0.76, H * 0.68, 14, '#fde047', 410);
       }
     }
+    lean = lerp(lean, clamp(latVel / Math.max(1, effLat), -1, 1), 1 - Math.exp(-10 * dt));
 
-    const targetLean = clamp(latVel / Math.max(1, effLat), -1, 1);
-    lean = lerp(lean, targetLean, 1 - Math.exp(-10 * dt));
-    const targetPitch = isWheelie ? 14 : (brakeIn ? -5 : (isNitro ? 4.2 : (gasIn ? 2.2 : 0)));
-    pitch = lerp(pitch, targetPitch, 1 - Math.exp(-7.5 * dt));
-
-    // Score, combo & Nitro (parity with ScoreCalculator.cs)
+    // Scoring & Nitro
     const speedMs = speedKmh / 3.6;
     const moveZ = speedMs * dt;
     dist += moveZ;
@@ -1016,58 +1103,37 @@
     let modeMult = 1;
     if (inOncoming) { modeMult *= 2; oncomingDist += moveZ; }
     if (isWheelie) { modeMult *= 1.5; wheelieSec += dt; }
-    const speedBonus = speedKmh >= 100 ? (speedKmh - 100) * 0.45 : 0;
-    score += (speedMs * 1.2 + speedBonus) * modeMult * combo * dt;
+    score += (speedMs * 1.2 + (speedKmh >= 100 ? (speedKmh - 100) * 0.45 : 0)) * modeMult * combo * dt;
 
-    // Traffic spawning
-    const biome = evalBiome(dist);
+    // Traffic waves
     distSinceWave += moveZ;
     const waveGap = Math.max(28, 44 / clamp(biome.densityMult, 0.8, 1.8));
-    if (distSinceWave >= waveGap) {
-      distSinceWave = 0;
-      spawnWaveAt(235);
-    }
+    if (distSinceWave >= waveGap) { distSinceWave = 0; spawnWaveAt(235); }
 
-    // Update vehicles + collisions + near misses
     let threatAhead = false;
     for (let i = vehicles.length - 1; i >= 0; i--) {
       const v = vehicles[i];
       const vMs = v.speedKmh / 3.6;
       v.z += v.oncoming ? -(moveZ + vMs * dt) : (vMs * dt - moveZ);
-
-      // Blinker telegraphing 1.25s before lane change
       if (v.willChange && v.z < 120 && v.z > 10) {
         v.blinkPhase += dt * 7;
-        if (!v.changing) {
-          v.telegraph -= dt;
-          if (v.telegraph <= 0) v.changing = true;
-        } else {
+        if (!v.changing) { v.telegraph -= dt; if (v.telegraph <= 0) v.changing = true; }
+        else {
           const tx = laneCenterX(v.targetLane);
           v.x += clamp(tx - v.x, -2.8 * dt, 2.8 * dt);
           if (Math.abs(v.x - tx) < 0.05) { v.x = tx; v.lane = v.targetLane; v.willChange = false; }
         }
       }
+      if (save.twoWay && v.oncoming && v.z > 4 && v.z < 125 && Math.abs(v.x - bikeX) < LANE_WIDTH * 0.56) threatAhead = true;
 
-      if (save.twoWay && v.oncoming && v.z > 4 && v.z < 125 && Math.abs(v.x - bikeX) < LANE_WIDTH * 0.56) {
-        threatAhead = true;
-      }
-
-      // Solid collision check
-      const halfL = v.arch.l * 0.5;
-      const halfW = v.arch.w * 0.5;
-      const bikeHalfW = 0.42;
+      const halfL = v.arch.l * 0.5, halfW = v.arch.w * 0.5, bikeHalfW = 0.42;
       if (v.z > -halfL - 0.8 && v.z < halfL + 0.9) {
         const dx = Math.abs(v.x - bikeX);
-        if (dx < halfW + bikeHalfW * 0.72) {
-          triggerCrash(v);
-          return;
-        }
-        // Near-miss check once per vehicle above 100 km/h
+        if (dx < halfW + bikeHalfW * 0.72) { triggerCrash(); return; }
         if (!v.nearMissDone && speedKmh >= 100 && v.z <= 1.2) {
           const gap = dx - (halfW + bikeHalfW);
           if (gap > 0 && gap <= 1.35) {
-            v.nearMissDone = true;
-            nearMisses++;
+            v.nearMissDone = true; nearMisses++;
             combo = Math.min(10, combo + 1);
             if (combo > maxCombo) maxCombo = combo;
             comboTimer = 3.0;
@@ -1075,24 +1141,17 @@
             score += bonus;
             nitro = Math.min(1, nitro + (inOncoming ? 0.18 : 0.12));
             impulse = Math.max(impulse, 0.55);
-            const rel = v.oncoming ? speedMs + vMs : Math.abs(speedMs - vMs);
-            const panSide = v.x < bikeX ? -0.75 : 0.75;
-            audio.playWhoosh(panSide, rel);
-            spawnSparks(v.x < bikeX ? W * 0.30 : W * 0.70, H * 0.62, 18, '#fde047', 460);
+            suspension.addImpulse(0.30, -0.22);
+            audio.playWhoosh(v.x < bikeX ? -0.75 : 0.75, v.oncoming ? speedMs + vMs : Math.abs(speedMs - vMs));
+            spawnSparks(v.x < bikeX ? W * 0.28 : W * 0.72, H * 0.62, 22, '#fde047', 480);
             showPopup(`+${bonus}  NEAR MISS x${combo}`);
           }
         }
       }
-
       if (v.z < -26) vehicles.splice(i, 1);
     }
 
     if (impulse > 0) impulse = Math.max(0, impulse - dt * 2.4);
-    if (popupTimer > 0) {
-      popupTimer -= dt;
-      if (popupTimer <= 0) document.getElementById('popup').classList.remove('show');
-    }
-
     const speedRatio = clamp((speedKmh - 50) / Math.max(1, maxSpeed - 50), 0, 1);
     updateParticles(dt);
     updateSpeedLines(dt, speedRatio);
@@ -1100,14 +1159,12 @@
     updateHUD(biome, inOncoming, threatAhead);
   }
 
-  function triggerCrash(vehicle) {
-    state = 'crashed';
-    crashTime = 0;
-    isNitro = false;
-    impulse = 1.4;
+  function triggerCrash() {
+    state = 'crashed'; crashTime = 0; isNitro = false; impulse = 1.45;
+    suspension.addImpulse(1.2, 0.8);
     audio.playCrash();
-    spawnSparks(W * 0.5, H * 0.56, 56, '#fb923c', 620);
-    spawnSparks(W * 0.5, H * 0.56, 28, '#fde047', 480);
+    spawnSparks(W * 0.5, H * 0.56, 64, '#fb923c', 640);
+    spawnSparks(W * 0.5, H * 0.56, 32, '#fde047', 500);
 
     const finalScore = Math.round(score);
     const credits = Math.max(10, Math.round(finalScore * 0.08) + nearMisses * 15 + Math.round(oncomingDist * 0.2) + Math.round(wheelieSec * 12));
@@ -1127,9 +1184,7 @@
     document.getElementById('newBestTag').style.display = isNewBest ? 'block' : 'none';
     document.getElementById('hud').classList.add('hidden');
     document.getElementById('touchControls').classList.remove('active');
-    setTimeout(() => {
-      if (state === 'crashed') document.getElementById('crashOverlay').classList.remove('hidden');
-    }, 520);
+    setTimeout(() => { if (state === 'crashed') document.getElementById('crashOverlay').classList.remove('hidden'); }, 520);
   }
 
   function updateParticles(dt) {
@@ -1141,33 +1196,32 @@
   }
 
   function updateSpeedLines(dt, speedRatio) {
-    const rate = speedRatio > 0.42 ? (isNitro ? 55 : 22 * speedRatio) : 0;
+    const rate = speedRatio > 0.38 ? (isNitro ? 62 : 24 * speedRatio) : 0;
     if (Math.random() < rate * dt * 2.2) {
-      const ang = Math.random() * Math.PI * 2;
-      speedLines.push({ ang, r: 90 + Math.random() * 80, len: 28 + Math.random() * 44, spd: 820 + (isNitro ? 650 : 280) });
+      speedLines.push({ ang: Math.random() * Math.PI * 2, r: 90 + Math.random() * 80, len: 30 + Math.random() * 48, spd: 860 + (isNitro ? 680 : 280) });
     }
     const maxR = Math.hypot(W, H) * 0.65;
     for (let i = speedLines.length - 1; i >= 0; i--) {
-      const l = speedLines[i];
-      l.r += l.spd * dt;
-      if (l.r > maxR) speedLines.splice(i, 1);
+      speedLines[i].r += speedLines[i].spd * dt;
+      if (speedLines[i].r > maxR) speedLines.splice(i, 1);
     }
   }
 
   /* =========================================================================
-   * 9. 3D SCENE RENDERER (Sky, FastNoise Terrain, Highway, Tunnel, Vehicles)
+   * 10. NEXT-GEN RENDERER: HDR SKY, GOD RAYS, 4-BAND TERRAIN, RT REFLECTIONS
    * ========================================================================= */
   function render() {
     const bike = getActiveBike();
     const maxSpeed = bike.topSpeed + save.upg.engine * 12;
     const speedRatio = clamp((speedKmh - 50) / Math.max(1, maxSpeed - 50), 0, 1);
     const biome = evalBiome(dist);
+    const exp = currentExposure;
 
     const shake = noise.helmetShake(runTime, speedRatio, isNitro);
     if (impulse > 0) {
-      shake.x += (Math.random() - 0.5) * 28 * impulse;
-      shake.y += (Math.random() - 0.5) * 22 * impulse;
-      shake.roll += (Math.random() - 0.5) * 0.09 * impulse;
+      shake.x += (Math.random() - 0.5) * 26 * impulse;
+      shake.y += (Math.random() - 0.5) * 20 * impulse;
+      shake.roll += (Math.random() - 0.5) * 0.08 * impulse;
     }
     if (state === 'crashed') {
       const d = Math.exp(-crashTime * 2.6);
@@ -1176,124 +1230,170 @@
     }
 
     const cam = makeCamera(speedRatio, shake);
+    const fogCol = applyExposure(biome.fogCol, exp);
+    const sunX = W * (0.52 + biome.sunDirX * 0.14) - bikeX * 4;
+    const sunY = cam.horizonY - H * (0.44 - biome.sunY);
 
     ctx.save();
-    // Apply camera roll around screen center
     ctx.translate(W * 0.5, H * 0.5);
     ctx.rotate(cam.roll);
     ctx.translate(-W * 0.5, -H * 0.5);
 
-    // 1. Sky gradient + sun disk + atmospheric halo
     const pad = Math.max(W, H) * 0.45;
-    const skyGrad = ctx.createLinearGradient(0, -pad * 0.4, 0, cam.horizonY + 18);
-    skyGrad.addColorStop(0, rgbStr(biome.skyTop));
-    skyGrad.addColorStop(0.58, rgbStr(biome.skyMid));
-    skyGrad.addColorStop(1, rgbStr(biome.skyHor));
+    // 1. HDR Sky Gradient
+    const skyGrad = ctx.createLinearGradient(0, -pad * 0.4, 0, cam.horizonY + 20);
+    skyGrad.addColorStop(0, rgbStr(applyExposure(biome.skyTop, exp)));
+    skyGrad.addColorStop(0.58, rgbStr(applyExposure(biome.skyMid, exp)));
+    skyGrad.addColorStop(1, rgbStr(applyExposure(biome.skyHor, exp)));
     ctx.fillStyle = skyGrad;
-    ctx.fillRect(-pad, -pad, W + pad * 2, cam.horizonY + pad + 20);
+    ctx.fillRect(-pad, -pad, W + pad * 2, cam.horizonY + pad + 24);
 
-    // Sun glow
+    // Animated drifting layered clouds
     if (!biome.isTunnel) {
-      const sunX = W * 0.54 - bikeX * 4;
-      const sunY = cam.horizonY - H * (0.44 - biome.sunY);
-      const glow = ctx.createRadialGradient(sunX, sunY, 8, sunX, sunY, H * 0.34);
-      glow.addColorStop(0, rgbStr(biome.sunCol, 0.95));
-      glow.addColorStop(0.18, rgbStr(biome.sunCol, 0.42));
-      glow.addColorStop(1, rgbStr(biome.sunCol, 0));
-      ctx.fillStyle = glow;
-      ctx.fillRect(-pad, -pad, W + pad * 2, H + pad);
-      ctx.fillStyle = rgbStr(biome.sunCol, 0.95);
-      ctx.beginPath();
-      ctx.arc(sunX, sunY, Math.max(16, H * 0.048), 0, Math.PI * 2);
+      for (const cl of clouds) {
+        const cx = cl.x * W - bikeX * 2.5;
+        const cy = cam.horizonY - (0.48 - cl.y) * H;
+        ctx.fillStyle = rgbStr(applyExposure(lerpRGB(biome.skyHor, [255, 255, 255], 0.48), exp), 0.24);
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, cl.w * W, cl.h * H, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.beginPath();
+        ctx.ellipse(cx + cl.w * W * 0.35, cy - cl.h * H * 0.45, cl.w * W * 0.62, cl.h * H * 0.85, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // HDR Sun Disk + Volumetric God Rays
+    if (!biome.isTunnel) {
+      const sunCol = applyExposure(biome.sunCol, Math.max(1, exp));
+      if (gfx.hdr) {
+        ctx.save();
+        ctx.globalCompositeOperation = 'lighter';
+        // Subtle volumetric god-ray shafts rotating gently
+        for (let r = 0; r < 5; r++) {
+          const ang = -1.15 + r * 0.42 + Math.sin(runTime * 0.22 + r) * 0.08;
+          ctx.fillStyle = rgbStr(sunCol, 0.045);
+          ctx.beginPath();
+          ctx.moveTo(sunX, sunY);
+          ctx.lineTo(sunX + Math.cos(ang - 0.07) * H * 0.85, sunY + Math.sin(ang - 0.07) * H * 0.85 + H * 0.4);
+          ctx.lineTo(sunX + Math.cos(ang + 0.07) * H * 0.85, sunY + Math.sin(ang + 0.07) * H * 0.85 + H * 0.4);
+          ctx.closePath(); ctx.fill();
+        }
+        const bloomR = H * 0.42;
+        const glow = ctx.createRadialGradient(sunX, sunY, 8, sunX, sunY, bloomR);
+        glow.addColorStop(0, rgbStr(sunCol, 0.95));
+        glow.addColorStop(0.16, rgbStr(sunCol, 0.44));
+        glow.addColorStop(0.45, rgbStr(sunCol, 0.14));
+        glow.addColorStop(1, rgbStr(sunCol, 0));
+        ctx.fillStyle = glow;
+        ctx.fillRect(-pad, -pad, W + pad * 2, H + pad);
+        ctx.restore();
+      }
+      ctx.fillStyle = rgbStr(sunCol, 0.98);
+      ctx.beginPath(); ctx.arc(sunX, sunY, Math.max(16, H * 0.048), 0, Math.PI * 2); ctx.fill();
+
+      // Distant subdivided mountain skyline silhouette (4th terrain layer!)
+      const ridgePts = [[-pad, cam.horizonY + 12]];
+      for (let k = -2; k <= 26; k++) {
+        const px = (k / 24) * (W + pad * 0.6) - pad * 0.3;
+        const nh = noise.domainWarpSample(k * 0.42 + dist * 0.0002, 7.5, biome.warpAmp, biome.ridgeBlend);
+        const py = cam.horizonY - (14 + nh * (biome.heightScale * 2.1 + 12));
+        ridgePts.push([px, py]);
+      }
+      ridgePts.push([W + pad, cam.horizonY + 12]);
+      ctx.fillStyle = rgbStr(applyExposure(lerpRGB(biome.fogCol, biome.terrainHigh, 0.36), exp));
+      traceSubdivPoly(ridgePts, 2, true);
       ctx.fill();
     }
 
     // Ground base below horizon
-    ctx.fillStyle = rgbStr(biome.fogCol);
+    ctx.fillStyle = rgbStr(fogCol);
     ctx.fillRect(-pad, cam.horizonY - 2, W + pad * 2, H - cam.horizonY + pad);
 
-    // 2. Road slices + FastNoiseLite roadside terrain strips (back to front)
+    // 2. Road + 3-Band Subdivided FastNoiseLite Terrain + Fresnel Ray Reflections
     const segLen = 5.5;
     const zOffset = dist % segLen;
     const numSegs = Math.ceil(MAX_DRAW_Z / segLen);
     const propsToDraw = [];
+    const lightReflects = [];
 
     for (let i = numSegs; i >= 1; i--) {
-      const zFar = i * segLen - zOffset + 0.14;
-      const zNear = Math.max(0.5, i * segLen - zOffset - segLen);
-      const worldZ = dist + zFar;
+      const zFar = i * segLen - zOffset + 0.24; // slight overlap kills 1px Canvas2D seams on road & terrain
+      const zNear = Math.max(0.45, i * segLen - zOffset - segLen);
       const segIdx = Math.floor((dist + i * segLen - zOffset) / segLen);
+      const worldZ = dist + zFar;
       const stripe = (segIdx & 1) === 0;
 
-      // Project road deck corners
       const pL0 = proj(-ROAD_HALF_W, 0, zNear, cam);
       const pR0 = proj(ROAD_HALF_W, 0, zNear, cam);
       const pL1 = proj(-ROAD_HALF_W, 0, zFar, cam);
       const pR1 = proj(ROAD_HALF_W, 0, zFar, cam);
       if (!pL0 || !pR0 || !pL1 || !pR1) continue;
 
-      // FastNoiseLite terrain heightfield (2 height bands per side)
+      // 3 heightfield terrain bands per side with slope-based facet lighting
       for (const side of [-1, 1]) {
-        const sInnerNear = side * (ROAD_HALF_W + 1.8);
-        const sOuterNear = side * (ROAD_HALF_W + 24);
-        const sFarX = side * (ROAD_HALF_W + 58);
+        const bands = [ROAD_HALF_W + 1.8, ROAD_HALF_W + 18, ROAD_HALF_W + 42, ROAD_HALF_W + 78];
+        let prevN = proj(side * bands[0], 0, zNear, cam);
+        let prevF = proj(side * bands[0], 0, zFar, cam);
+        let prevH = 0;
 
-        const hMidFar = noise.domainWarpSample(side * 1.4, worldZ * 0.022, biome.warpAmp, biome.ridgeBlend) * biome.heightScale;
-        const hMidNear = noise.domainWarpSample(side * 1.4, (worldZ - segLen) * 0.022, biome.warpAmp, biome.ridgeBlend) * biome.heightScale;
-        const hHighFar = (0.42 + noise.domainWarpSample(side * 2.9, worldZ * 0.022, biome.warpAmp, biome.ridgeBlend) * 1.15) * biome.heightScale;
-        const hHighNear = (0.42 + noise.domainWarpSample(side * 2.9, (worldZ - segLen) * 0.022, biome.warpAmp, biome.ridgeBlend) * 1.15) * biome.heightScale;
+        for (let b = 1; b < bands.length; b++) {
+          const xOut = side * bands[b];
+          const nF = noise.domainWarpSample(side * (b * 1.15), worldZ * 0.021, biome.warpAmp, biome.ridgeBlend);
+          const nN = noise.domainWarpSample(side * (b * 1.15), (worldZ - segLen) * 0.021, biome.warpAmp, biome.ridgeBlend);
+          const lift = (b - 1) * 0.38;
+          const hF = (nF + lift) * biome.heightScale;
+          const hN = (nN + lift) * biome.heightScale;
 
-        const q0 = proj(sInnerNear, 0, zNear, cam);
-        const q1 = proj(sInnerNear, 0, zFar, cam);
-        const q2 = proj(sOuterNear, hMidFar, zFar, cam);
-        const q3 = proj(sOuterNear, hMidNear, zNear, cam);
-        const q4 = proj(sFarX, hHighFar, zFar, cam);
-        const q5 = proj(sFarX, hHighNear, zNear, cam);
+          const curF = proj(xOut, hF, zFar, cam);
+          const curN = proj(xOut, hN, zNear, cam);
+          if (prevN && prevF && curF && curN) {
+            // Slope-based lighting: sunlit faces brighten, leeward faces cool
+            const slope = (hF - prevH) / Math.max(1, bands[b] - bands[b - 1]);
+            const lightFactor = clamp(0.84 + slope * side * biome.sunDirX * 0.6 + (stripe ? 0.03 : -0.02), 0.66, 1.18);
+            const rawCol = b === 1 ? biome.terrainLow : (b === 2 ? biome.terrainMid : (nF > 0.68 ? biome.peakCol : biome.terrainHigh));
+            const litCol = applyExposure([clamp(rawCol[0] * lightFactor, 0, 255), clamp(rawCol[1] * lightFactor, 0, 255), clamp(rawCol[2] * lightFactor, 0, 255)], exp);
+            const terrFill = rgbStr(fogBlend(litCol, fogCol, zFar, biome.fogDensity));
+            drawQuad(prevN.x, prevN.y + 0.9, prevF.x, prevF.y - 0.5, curF.x, curF.y + 1.2, curN.x, curN.y + 1.2, terrFill);
+          }
+          prevN = curN; prevF = curF; prevH = hF;
+        }
 
-        const shadeShift = stripe ? 0 : 12;
-        const lowCol = [clamp(biome.terrainLow[0] + shadeShift, 0, 255), clamp(biome.terrainLow[1] + shadeShift, 0, 255), clamp(biome.terrainLow[2] + shadeShift, 0, 255)];
-        const highCol = [clamp(biome.terrainHigh[0] + shadeShift, 0, 255), clamp(biome.terrainHigh[1] + shadeShift, 0, 255), clamp(biome.terrainHigh[2] + shadeShift, 0, 255)];
-        drawQuad(q0.x, q0.y, q1.x, q1.y, q2.x, q2.y, q3.x, q3.y, rgbStr(fogBlend(lowCol, biome.fogCol, zFar, biome.fogDensity)));
-        drawQuad(q3.x, q3.y, q2.x, q2.y, q4.x, q4.y, q5.x, q5.y, rgbStr(fogBlend(highCol, biome.fogCol, zFar, biome.fogDensity)));
-
-        // Shoulder verge strip
-        const shN = proj(side * (ROAD_HALF_W + 1.8), 0, zNear, cam);
-        const shF = proj(side * (ROAD_HALF_W + 1.8), 0, zFar, cam);
+        // Shoulder verge + guardrail
+        const shN = proj(side * (ROAD_HALF_W + 1.9), 0, zNear, cam);
+        const shF = proj(side * (ROAD_HALF_W + 1.9), 0, zFar, cam);
         const rdN = side < 0 ? pL0 : pR0;
         const rdF = side < 0 ? pL1 : pR1;
-        drawQuad(rdN.x, rdN.y, rdF.x, rdF.y, shF.x, shF.y, shN.x, shN.y, rgbStr(fogBlend(biome.shoulder, biome.fogCol, zFar, biome.fogDensity)));
+        drawQuad(rdN.x, rdN.y + 0.4, rdF.x, rdF.y, shF.x, shF.y, shN.x, shN.y + 0.4, rgbStr(fogBlend(applyExposure(biome.shoulder, exp), fogCol, zFar, biome.fogDensity)));
 
-        // Guardrail ribbon
         const grN = proj(side * (ROAD_HALF_W + 0.35), 0.72, zNear, cam);
         const grF = proj(side * (ROAD_HALF_W + 0.35), 0.72, zFar, cam);
-        const grCol = fogBlend(stripe ? [184, 190, 200] : [132, 138, 148], biome.fogCol, zFar, biome.fogDensity);
-        drawQuad(rdN.x, rdN.y, rdF.x, rdF.y, grF.x, grF.y, grN.x, grN.y, rgbStr(grCol));
+        const grCol = fogBlend(applyExposure(stripe ? [184, 192, 204] : [130, 138, 150], exp), fogCol, zFar, biome.fogDensity);
+        drawQuad(rdN.x, rdN.y + 0.4, rdF.x, rdF.y, grF.x, grF.y, grN.x, grN.y, rgbStr(grCol));
       }
 
       // Asphalt deck
-      const roadCol = fogBlend(stripe ? biome.roadA : biome.roadB, biome.fogCol, zFar, biome.fogDensity);
-      drawQuad(pL0.x, pL0.y, pL1.x, pL1.y, pR1.x, pR1.y, pR0.x, pR0.y, rgbStr(roadCol));
+      const roadCol = fogBlend(applyExposure(stripe ? biome.roadA : biome.roadB, exp), fogCol, zFar, biome.fogDensity);
+      drawQuad(pL0.x, pL0.y + 0.5, pL1.x, pL1.y, pR1.x, pR1.y, pR0.x, pR0.y + 0.5, rgbStr(roadCol));
 
-      // Subtle FastNoise crack streaks on asphalt
+      // Subtle cellular asphalt crack streaks
       if ((segIdx % 3) === 0 && zFar < 110) {
-        const crackN = noise.hash2(segIdx, 7, 404);
-        const cx = (crackN - 0.5) * (ROAD_HALF_W * 1.4);
-        const c0 = proj(cx - 0.5, 0.01, zNear, cam);
-        const c1 = proj(cx + 0.4, 0.01, zFar, cam);
-        const c2 = proj(cx + 0.52, 0.01, zFar, cam);
-        const c3 = proj(cx - 0.38, 0.01, zNear, cam);
-        drawQuad(c0.x, c0.y, c1.x, c1.y, c2.x, c2.y, c3.x, c3.y, rgbStr(fogBlend([22, 24, 28], biome.fogCol, zFar, biome.fogDensity), 0.45));
+        const cx = (noise.hash2(segIdx, 7, 404) - 0.5) * (ROAD_HALF_W * 1.4);
+        const c0 = proj(cx - 0.45, 0.01, zNear, cam);
+        const c1 = proj(cx + 0.35, 0.01, zFar, cam);
+        const c2 = proj(cx + 0.48, 0.01, zFar, cam);
+        const c3 = proj(cx - 0.32, 0.01, zNear, cam);
+        if (c0 && c1 && c2 && c3) drawQuad(c0.x, c0.y, c1.x, c1.y, c2.x, c2.y, c3.x, c3.y, rgbStr(fogBlend([18, 22, 28], fogCol, zFar, biome.fogDensity), 0.42));
       }
 
-      // Outer white edge lines + inner lane markings
-      const lineWhite = rgbStr(fogBlend([232, 236, 240], biome.fogCol, zFar, biome.fogDensity));
-      const lineAmber = rgbStr(fogBlend([250, 194, 38], biome.fogCol, zFar, biome.fogDensity));
+      // Outer white lines + inner lane markings
+      const lineWhite = rgbStr(fogBlend(applyExposure([234, 238, 242], exp), fogCol, zFar, biome.fogDensity));
+      const lineAmber = rgbStr(fogBlend(applyExposure([252, 196, 40], exp), fogCol, zFar, biome.fogDensity));
       drawLaneStrip(-ROAD_HALF_W + 0.2, 0.14, zNear, zFar, cam, lineWhite);
       drawLaneStrip(ROAD_HALF_W - 0.2, 0.14, zNear, zFar, cam, lineWhite);
       for (let d = 1; d < LANE_COUNT; d++) {
         const lx = -ROAD_HALF_W + d * LANE_WIDTH;
-        const isCenter = save.twoWay && d === LANE_COUNT / 2;
-        if (isCenter) {
+        if (save.twoWay && d === LANE_COUNT / 2) {
           drawLaneStrip(lx - 0.13, 0.09, zNear, zFar, cam, lineAmber);
           drawLaneStrip(lx + 0.13, 0.09, zNear, zFar, cam, lineAmber);
         } else if ((segIdx % 3) === 0) {
@@ -1301,242 +1401,294 @@
         }
       }
 
-      // Tunnel arches during Midnight Tunnel
+      // Tunnel arches + collect RT lamp reflections
       if (biome.isTunnel && (segIdx % 4) === 0) {
-        const archCol = fogBlend([36, 44, 58], biome.fogCol, zFar, biome.fogDensity);
-        const aL = proj(-ROAD_HALF_W - 0.6, 0, zFar, cam);
-        const aR = proj(ROAD_HALF_W + 0.6, 0, zFar, cam);
-        const tL = proj(-ROAD_HALF_W - 0.6, 7.6, zFar, cam);
-        const tR = proj(ROAD_HALF_W + 0.6, 7.6, zFar, cam);
-        const pillarW = Math.max(2, 1.2 * tL.s);
+        const archCol = fogBlend(applyExposure([34, 44, 58], exp), fogCol, zFar, biome.fogDensity);
+        const aL = proj(-ROAD_HALF_W - 0.6, 0, zFar, cam), aR = proj(ROAD_HALF_W + 0.6, 0, zFar, cam);
+        const tL = proj(-ROAD_HALF_W - 0.6, 7.6, zFar, cam), tR = proj(ROAD_HALF_W + 0.6, 7.6, zFar, cam);
+        const pillarW = Math.max(2, 1.25 * tL.s);
         ctx.fillStyle = rgbStr(archCol);
         ctx.fillRect(tL.x - pillarW * 0.5, tL.y, pillarW, aL.y - tL.y);
         ctx.fillRect(tR.x - pillarW * 0.5, tR.y, pillarW, aR.y - tR.y);
         ctx.fillRect(tL.x - pillarW * 0.5, tL.y - Math.max(4, 1.8 * tL.s), (tR.x - tL.x) + pillarW, Math.max(4, 2.2 * tL.s));
-        // Overhead sodium/cyan light bar
-        const l0 = proj(-3.2, 7.2, zFar, cam);
-        const l1 = proj(3.2, 7.2, zFar, cam);
-        ctx.fillStyle = rgbStr(fogBlend([255, 224, 148], biome.fogCol, zFar, biome.fogDensity * 0.55));
-        ctx.fillRect(l0.x, l0.y, l1.x - l0.x, Math.max(2, 0.35 * l0.s));
+        const l0 = proj(-3.2, 7.2, zFar, cam), l1 = proj(3.2, 7.2, zFar, cam);
+        ctx.fillStyle = rgbStr(fogBlend([255, 232, 168], fogCol, zFar, biome.fogDensity * 0.5));
+        ctx.fillRect(l0.x, l0.y, l1.x - l0.x, Math.max(2, 0.36 * l0.s));
+        if (gfx.rt && zFar < 120) lightReflects.push({ x: 0, z: zFar, col: 'rgba(255,220,145,', w: 3.4 });
       }
 
-      // Queue deterministic roadside props
+      // Deterministic swaying roadside props
       if (!biome.isTunnel && (segIdx % 3) === 0) {
         for (const side of [-1, 1]) {
           if (noise.hash2(segIdx, side + 3, 505) > 0.35) {
             propsToDraw.push({
-              x: side * (ROAD_HALF_W + 3.2 + noise.hash2(segIdx, side + 9, 515) * 9.5),
-              z: zFar,
-              scale: 0.75 + noise.hash2(segIdx, side + 17, 521) * 0.75,
+              x: side * (ROAD_HALF_W + 3.4 + noise.hash2(segIdx, side + 9, 515) * 9.5),
+              z: zFar, seed: segIdx * 13 + side,
+              scale: 0.78 + noise.hash2(segIdx, side + 17, 521) * 0.72,
               type: biome.propType
             });
           }
         }
       }
 
-      // Lamp poles every 8 segments
+      // Lamp poles + RT road reflection pool
       if (!biome.isTunnel && (segIdx % 8) === 0) {
         for (const side of [-1, 1]) {
           const bPt = proj(side * (ROAD_HALF_W + 0.9), 0, zFar, cam);
           const tPt = proj(side * (ROAD_HALF_W + 0.9), 7.6, zFar, cam);
           const armPt = proj(side * (ROAD_HALF_W - 0.8), 7.6, zFar, cam);
           if (bPt && tPt && armPt) {
-            ctx.strokeStyle = rgbStr(fogBlend([96, 104, 118], biome.fogCol, zFar, biome.fogDensity));
+            ctx.strokeStyle = rgbStr(fogBlend(applyExposure([92, 102, 116], exp), fogCol, zFar, biome.fogDensity));
             ctx.lineWidth = Math.max(1, 0.22 * bPt.s);
-            ctx.beginPath();
-            ctx.moveTo(bPt.x, bPt.y); ctx.lineTo(tPt.x, tPt.y); ctx.lineTo(armPt.x, armPt.y);
-            ctx.stroke();
-            ctx.fillStyle = rgbStr(fogBlend([255, 232, 168], biome.fogCol, zFar, biome.fogDensity * 0.5));
-            ctx.beginPath();
-            ctx.arc(armPt.x, armPt.y, Math.max(1.5, 0.28 * bPt.s), 0, Math.PI * 2);
-            ctx.fill();
+            ctx.beginPath(); ctx.moveTo(bPt.x, bPt.y); ctx.lineTo(tPt.x, tPt.y); ctx.lineTo(armPt.x, armPt.y); ctx.stroke();
+            ctx.fillStyle = rgbStr(fogBlend([255, 236, 178], fogCol, zFar, biome.fogDensity * 0.45));
+            ctx.beginPath(); ctx.arc(armPt.x, armPt.y, Math.max(1.8, 0.30 * bPt.s), 0, Math.PI * 2); ctx.fill();
+            if (gfx.rt && zFar < 110) lightReflects.push({ x: side * (ROAD_HALF_W - 1.2), z: zFar, col: 'rgba(255,226,158,', w: 1.4 });
           }
         }
       }
     }
 
-    // 3. Draw roadside props + traffic sorted strictly back-to-front
-    const renderQueue = [];
-    for (const pr of propsToDraw) renderQueue.push({ z: pr.z, kind: 'prop', data: pr });
-    for (const v of vehicles) if (v.z > 0.6 && v.z < MAX_DRAW_Z) renderQueue.push({ z: v.z, kind: 'car', data: v });
-    renderQueue.sort((a, b) => b.z - a.z);
-
-    for (const item of renderQueue) {
-      if (item.kind === 'prop') drawProp(item.data, cam, biome);
-      else drawVehicle(item.data, cam, biome);
+    // 3. Analytic Fresnel Ray-Plane Reflections on Highway Asphalt (RT toggle)
+    if (gfx.rt) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      // Reflected sun specular shimmer streak down wet asphalt toward the camera
+      if (!biome.isTunnel) {
+        const sunReflectX = clamp(sunX, W * 0.15, W * 0.85);
+        const sg = ctx.createLinearGradient(sunReflectX, cam.horizonY, sunReflectX, H);
+        sg.addColorStop(0, rgbStr(biome.sunCol, 0.24));
+        sg.addColorStop(0.55, rgbStr(biome.sunCol, 0.08));
+        sg.addColorStop(1, rgbStr(biome.sunCol, 0));
+        ctx.fillStyle = sg;
+        ctx.beginPath();
+        ctx.moveTo(sunReflectX - 18, cam.horizonY);
+        ctx.lineTo(sunReflectX + 18, cam.horizonY);
+        ctx.lineTo(sunReflectX + W * 0.16, H);
+        ctx.lineTo(sunReflectX - W * 0.16, H);
+        ctx.closePath(); ctx.fill();
+      }
+      // Reflected overhead lamps & tunnel light pools
+      for (const lr of lightReflects) {
+        const p = proj(lr.x, 0.01, lr.z, cam);
+        if (!p) continue;
+        const fresnel = clamp(1 - (lr.z / 130), 0.1, 0.85) * 0.24;
+        const rw = Math.max(8, lr.w * p.s * 2.1);
+        const rh = Math.max(4, rw * 0.34);
+        const g = ctx.createRadialGradient(p.x, p.y, 1, p.x, p.y, rw);
+        g.addColorStop(0, lr.col + fresnel.toFixed(3) + ')');
+        g.addColorStop(1, lr.col + '0)');
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.ellipse(p.x, p.y, rw, rh, 0, 0, Math.PI * 2); ctx.fill();
+      }
+      // Player bike forward headlight cone illuminating dark Tunnel / Alpine Dusk road
+      if (biome.isTunnel || biome.id === 'alpine') {
+        const hCone = ctx.createLinearGradient(W * 0.5, H, W * 0.5, cam.horizonY + 40);
+        hCone.addColorStop(0, 'rgba(220,242,255,0.22)');
+        hCone.addColorStop(1, 'rgba(220,242,255,0)');
+        ctx.fillStyle = hCone;
+        ctx.beginPath();
+        ctx.moveTo(W * 0.44, H); ctx.lineTo(W * 0.56, H);
+        ctx.lineTo(W * 0.64, cam.horizonY + 40); ctx.lineTo(W * 0.36, cam.horizonY + 40);
+        ctx.closePath(); ctx.fill();
+      }
+      ctx.restore();
     }
 
-    // 4. Radial speed lines (Effekseer speed-line feel)
+    // 4. Sort & Draw swaying props + subdivided traffic vehicles with RT soft shadows
+    const queue = [];
+    for (const pr of propsToDraw) queue.push({ z: pr.z, kind: 'prop', data: pr });
+    for (const v of vehicles) if (v.z > 0.6 && v.z < MAX_DRAW_Z) queue.push({ z: v.z, kind: 'car', data: v });
+    queue.sort((a, b) => b.z - a.z);
+    for (const item of queue) {
+      if (item.kind === 'prop') drawProp(item.data, cam, biome, fogCol, exp);
+      else drawVehicle(item.data, cam, biome, fogCol, exp);
+    }
+
+    // 5. Speed Lines
     if (speedLines.length > 0) {
-      ctx.strokeStyle = isNitro ? 'rgba(186,230,253,0.68)' : 'rgba(255,255,255,0.28)';
+      ctx.strokeStyle = isNitro ? 'rgba(186,230,253,0.72)' : 'rgba(255,255,255,0.28)';
       ctx.lineWidth = isNitro ? 2.6 : 1.5;
       for (const l of speedLines) {
-        const x1 = W * 0.5 + Math.cos(l.ang) * l.r;
-        const y1 = H * 0.44 + Math.sin(l.ang) * l.r;
-        const x2 = W * 0.5 + Math.cos(l.ang) * (l.r + l.len);
-        const y2 = H * 0.44 + Math.sin(l.ang) * (l.r + l.len);
+        const x1 = W * 0.5 + Math.cos(l.ang) * l.r, y1 = H * 0.44 + Math.sin(l.ang) * l.r;
+        const x2 = W * 0.5 + Math.cos(l.ang) * (l.r + l.len), y2 = H * 0.44 + Math.sin(l.ang) * (l.r + l.len);
         ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
       }
     }
-
     ctx.restore();
 
-    // 5. FPP Motorcycle Cockpit (handlebars, cowl, windshield, live TFT LCD dash)
-    drawCockpit(bike, speedRatio, shake);
+    // 6. Subdivided FPP Motorcycle Cockpit with Suspension Heave, Brake Lever Squeeze & Live Mirror Reflections
+    drawCockpit(bike, speedRatio, shake, biome, exp);
 
-    // 6. Nitro edge vignette glow
-    if (isNitro) {
-      const vg = ctx.createRadialGradient(W * 0.5, H * 0.5, H * 0.25, W * 0.5, H * 0.5, Math.max(W, H) * 0.68);
-      vg.addColorStop(0, 'rgba(56,189,248,0)');
-      vg.addColorStop(1, 'rgba(14,165,233,0.28)');
+    // 7. HDR Nitro Fringe & Atmospheric Vignette
+    if (gfx.hdr) {
+      const vigStrength = 0.22 + speedRatio * 0.14 + nitroGlowAnim * 0.14;
+      const vg = ctx.createRadialGradient(W * 0.5, H * 0.5, H * 0.28, W * 0.5, H * 0.5, Math.max(W, H) * 0.68);
+      vg.addColorStop(0, 'rgba(0,0,0,0)');
+      vg.addColorStop(1, nitroGlowAnim > 0.1
+        ? `rgba(14,165,233,${(0.28 * nitroGlowAnim).toFixed(3)})`
+        : `rgba(6,10,16,${vigStrength.toFixed(3)})`);
       ctx.fillStyle = vg;
       ctx.fillRect(0, 0, W, H);
     }
 
-    // 7. Sparks & crash debris particles
-    for (const p of particles) {
-      const a = clamp(p.life / p.maxLife, 0, 1);
-      ctx.globalAlpha = a;
-      ctx.fillStyle = p.color;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
-      ctx.fill();
+    // 8. HDR Additive Sparks & Crash Debris
+    if (particles.length > 0) {
+      ctx.save();
+      if (gfx.hdr) ctx.globalCompositeOperation = 'lighter';
+      for (const p of particles) {
+        ctx.globalAlpha = clamp(p.life / p.maxLife, 0, 1);
+        ctx.fillStyle = p.color;
+        ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.restore();
     }
-    ctx.globalAlpha = 1;
   }
 
   function drawLaneStrip(xCenter, halfW, zNear, zFar, cam, fill) {
-    const a = proj(xCenter - halfW, 0.02, zNear, cam);
-    const b = proj(xCenter - halfW, 0.02, zFar, cam);
-    const c = proj(xCenter + halfW, 0.02, zFar, cam);
-    const d = proj(xCenter + halfW, 0.02, zNear, cam);
-    if (a && b && c && d) drawQuad(a.x, a.y, b.x, b.y, c.x, c.y, d.x, d.y, fill);
+    const a = proj(xCenter - halfW, 0.02, zNear, cam), b = proj(xCenter - halfW, 0.02, zFar, cam);
+    const c = proj(xCenter + halfW, 0.02, zFar, cam), d = proj(xCenter + halfW, 0.02, zNear, cam);
+    if (a && b && c && d) drawQuad(a.x, a.y + 0.3, b.x, b.y, c.x, c.y, d.x, d.y + 0.3, fill);
   }
 
-  function drawProp(pr, cam, biome) {
+  function drawProp(pr, cam, biome, fogCol, exp) {
     const base = proj(pr.x, 0, pr.z, cam);
     if (!base) return;
     const s = base.s * pr.scale;
-    const trunkCol = rgbStr(fogBlend(biome.trunkColor, biome.fogCol, pr.z, biome.fogDensity));
-    const leafCol = rgbStr(fogBlend(biome.propColor, biome.fogCol, pr.z, biome.fogDensity));
+    const windSway = Math.sin(runTime * (1.8 + speedKmh * 0.012) + pr.seed) * 0.38 * s;
+    const trunkCol = rgbStr(fogBlend(applyExposure(biome.trunkColor, exp), fogCol, pr.z, biome.fogDensity));
+    const leafCol = rgbStr(fogBlend(applyExposure(biome.propColor, exp), fogCol, pr.z, biome.fogDensity));
+
+    // Ray-cast directional soft shadow
+    if (gfx.rt && !biome.isTunnel) {
+      ctx.fillStyle = 'rgba(0,0,0,0.22)';
+      ctx.beginPath();
+      ctx.ellipse(base.x - biome.sunDirX * 2.2 * s, base.y + 0.5, Math.max(3, 1.8 * s), Math.max(1.5, 0.42 * s), 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
 
     if (pr.type === 'rock') {
       ctx.fillStyle = leafCol;
-      ctx.beginPath();
-      ctx.moveTo(base.x - 1.5 * s, base.y);
-      ctx.lineTo(base.x - 0.8 * s, base.y - 2.6 * s);
-      ctx.lineTo(base.x + 0.6 * s, base.y - 3.1 * s);
-      ctx.lineTo(base.x + 1.6 * s, base.y);
-      ctx.closePath(); ctx.fill();
+      traceSubdivPoly([
+        [base.x - 1.6 * s, base.y], [base.x - 0.9 * s, base.y - 2.6 * s],
+        [base.x + 0.6 * s, base.y - 3.2 * s], [base.x + 1.65 * s, base.y]
+      ], 1, true);
+      ctx.fill();
     } else if (pr.type === 'pine') {
       ctx.fillStyle = trunkCol;
       ctx.fillRect(base.x - 0.25 * s, base.y - 1.8 * s, 0.5 * s, 1.8 * s);
       ctx.fillStyle = leafCol;
       ctx.beginPath();
       ctx.moveTo(base.x - 1.6 * s, base.y - 1.2 * s);
-      ctx.lineTo(base.x, base.y - 6.2 * s);
+      ctx.lineTo(base.x + windSway * 0.6, base.y - 6.3 * s);
       ctx.lineTo(base.x + 1.6 * s, base.y - 1.2 * s);
       ctx.closePath(); ctx.fill();
     } else {
-      ctx.fillStyle = trunkCol;
-      ctx.fillRect(base.x - 0.24 * s, base.y - 4.8 * s, 0.48 * s, 4.8 * s);
+      ctx.strokeStyle = trunkCol; ctx.lineWidth = Math.max(1.5, 0.46 * s);
+      ctx.beginPath(); ctx.moveTo(base.x, base.y); ctx.quadraticCurveTo(base.x + windSway * 0.5, base.y - 2.5 * s, base.x + windSway, base.y - 4.9 * s); ctx.stroke();
       ctx.fillStyle = leafCol;
-      ctx.beginPath();
-      ctx.ellipse(base.x, base.y - 4.9 * s, 1.9 * s, 0.85 * s, 0, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.beginPath(); ctx.ellipse(base.x + windSway, base.y - 4.95 * s, 1.95 * s, 0.85 * s, windSway * 0.015, 0, Math.PI * 2); ctx.fill();
     }
   }
 
-  function drawVehicle(v, cam, biome) {
-    const hw = v.arch.w * 0.5;
-    const hl = v.arch.l * 0.5;
-    const zFace = Math.max(0.5, v.z - hl);
-    const zBack = v.z + hl;
-    const fBL = proj(v.x - hw, 0, zFace, cam);
-    const fBR = proj(v.x + hw, 0, zFace, cam);
-    const fTL = proj(v.x - hw, v.arch.h, zFace, cam);
-    const fTR = proj(v.x + hw, v.arch.h, zFace, cam);
-    const bTL = proj(v.x - hw, v.arch.h, zBack, cam);
-    const bTR = proj(v.x + hw, v.arch.h, zBack, cam);
-    const bBL = proj(v.x - hw, 0, zBack, cam);
-    const bBR = proj(v.x + hw, 0, zBack, cam);
+  function drawVehicle(v, cam, biome, fogCol, exp) {
+    const hw = v.arch.w * 0.5, hl = v.arch.l * 0.5;
+    const zFace = v.z - hl, zBack = v.z + hl;
+    if (zFace < 1.35) return; // avoid giant near-plane clipped box polygons
+    const fBL = proj(v.x - hw, 0, zFace, cam), fBR = proj(v.x + hw, 0, zFace, cam);
+    const fTL = proj(v.x - hw, v.arch.h, zFace, cam), fTR = proj(v.x + hw, v.arch.h, zFace, cam);
+    const bTL = proj(v.x - hw, v.arch.h, zBack, cam), bTR = proj(v.x + hw, v.arch.h, zBack, cam);
+    const bBL = proj(v.x - hw, 0, zBack, cam), bBR = proj(v.x + hw, 0, zBack, cam);
     if (!fBL || !fBR || !fTL || !fTR || !bTL || !bTR) return;
 
-    // Ground contact shadow
-    ctx.fillStyle = 'rgba(0,0,0,0.34)';
-    drawQuad(fBL.x - 3, fBL.y + 1, bBL.x, bBL.y, bBR.x, bBR.y, fBR.x + 3, fBR.y + 1, 'rgba(0,0,0,0.36)');
+    // Ray-cast directional soft shadow onto asphalt
+    const shOff = gfx.rt ? -biome.sunDirX * 1.6 * fBL.s : 0;
+    drawQuad(fBL.x + shOff - 3, fBL.y + 1, bBL.x + shOff, bBL.y, bBR.x + shOff, bBR.y, fBR.x + shOff + 3, fBR.y + 1, 'rgba(0,0,0,0.38)');
 
-    const bodyCol = fogBlend(v.color, biome.fogCol, v.z, biome.fogDensity);
-    const sideCol = fogBlend([Math.round(v.color[0] * 0.72), Math.round(v.color[1] * 0.72), Math.round(v.color[2] * 0.72)], biome.fogCol, v.z, biome.fogDensity);
-    const roofCol = fogBlend([clamp(v.color[0] + 24, 0, 255), clamp(v.color[1] + 24, 0, 255), clamp(v.color[2] + 24, 0, 255)], biome.fogCol, v.z, biome.fogDensity);
+    const bodyCol = fogBlend(applyExposure(v.color, exp), fogCol, v.z, biome.fogDensity);
+    const sideCol = fogBlend(applyExposure([v.color[0] * 0.72, v.color[1] * 0.72, v.color[2] * 0.72], exp), fogCol, v.z, biome.fogDensity);
+    const roofCol = fogBlend(applyExposure([clamp(v.color[0] + 28, 0, 255), clamp(v.color[1] + 28, 0, 255), clamp(v.color[2] + 28, 0, 255)], exp), fogCol, v.z, biome.fogDensity);
 
-    // Side panel (whichever side faces camera)
     if (v.x > bikeX && bBL) drawQuad(bBL.x, bBL.y, fBL.x, fBL.y, fTL.x, fTL.y, bTL.x, bTL.y, rgbStr(sideCol));
     else if (v.x < bikeX && bBR) drawQuad(fBR.x, fBR.y, bBR.x, bBR.y, bTR.x, bTR.y, fTR.x, fTR.y, rgbStr(sideCol));
-
-    // Roof
     drawQuad(fTL.x, fTL.y, bTL.x, bTL.y, bTR.x, bTR.y, fTR.x, fTR.y, rgbStr(roofCol));
 
-    // Front/Rear facing panel
-    const w = fBR.x - fBL.x;
-    const h = fBL.y - fTL.y;
+    // Subdivided rounded vehicle silhouette
+    const w = fBR.x - fBL.x, h = fBL.y - fTL.y;
     ctx.fillStyle = rgbStr(bodyCol);
-    ctx.fillRect(fTL.x, fTL.y, w, h);
+    traceSubdivPoly([
+      [fTL.x, fTL.y], [fTR.x, fTR.y], [fBR.x, fBR.y], [fBL.x, fBL.y]
+    ], gfx.subdiv ? 1 : 0, true);
+    ctx.fill();
 
-    // Cabin windshield / rear glass
-    const glassTop = fTL.y + h * 0.14;
-    const glassH = h * (v.arch.h > 2.4 ? 0.34 : 0.32);
-    ctx.fillStyle = rgbStr(fogBlend([26, 38, 52], biome.fogCol, v.z, biome.fogDensity));
-    ctx.fillRect(fTL.x + w * 0.10, glassTop, w * 0.80, glassH);
+    // Windshield / rear glass with subtle horizon glint
+    ctx.fillStyle = rgbStr(fogBlend([26, 40, 58], fogCol, v.z, biome.fogDensity));
+    ctx.fillRect(fTL.x + w * 0.10, fTL.y + h * 0.14, w * 0.80, h * 0.32);
+    if (gfx.rt) {
+      ctx.fillStyle = rgbStr(biome.skyHor, 0.24);
+      ctx.fillRect(fTL.x + w * 0.12, fTL.y + h * 0.15, w * 0.76, h * 0.10);
+    }
 
-    // Wheels peeking at lower corners
-    ctx.fillStyle = '#111317';
+    // Wheels
+    ctx.fillStyle = '#0e1116';
     ctx.fillRect(fTL.x + w * 0.04, fBL.y - h * 0.16, w * 0.20, h * 0.18);
     ctx.fillRect(fTR.x - w * 0.24, fBR.y - h * 0.16, w * 0.20, h * 0.18);
 
-    // Headlights (oncoming) vs Taillights (same direction)
-    const lightY = fTL.y + h * 0.62;
-    const lightH = Math.max(2.5, h * 0.14);
-    const lightW = Math.max(4, w * 0.24);
+    // HDR Lights + RT Asphalt Reflection Pool underneath!
+    const lightY = fTL.y + h * 0.62, lightH = Math.max(2.5, h * 0.14), lightW = Math.max(4, w * 0.24);
     if (v.oncoming) {
       ctx.fillStyle = '#fff9d6';
       ctx.fillRect(fTL.x + w * 0.08, lightY, lightW, lightH);
       ctx.fillRect(fTR.x - w * 0.08 - lightW, lightY, lightW, lightH);
-      // Warm glare halo for instant oncoming readability
-      const glareR = Math.max(8, w * 0.38);
-      const gg = ctx.createRadialGradient(fTL.x + w * 0.5, lightY, 2, fTL.x + w * 0.5, lightY, glareR);
-      gg.addColorStop(0, 'rgba(255,248,200,0.52)');
-      gg.addColorStop(1, 'rgba(255,248,200,0)');
-      ctx.fillStyle = gg;
-      ctx.beginPath(); ctx.arc(fTL.x + w * 0.5, lightY, glareR, 0, Math.PI * 2); ctx.fill();
+      if (gfx.hdr) {
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        const r = Math.max(10, w * 0.52);
+        const gg = ctx.createRadialGradient(fTL.x + w * 0.5, lightY, 2, fTL.x + w * 0.5, lightY, r);
+        gg.addColorStop(0, 'rgba(255,248,200,0.62)'); gg.addColorStop(1, 'rgba(255,248,200,0)');
+        ctx.fillStyle = gg; ctx.beginPath(); ctx.arc(fTL.x + w * 0.5, lightY, r, 0, Math.PI * 2); ctx.fill();
+        if (gfx.rt && v.z < 120) {
+          ctx.fillStyle = 'rgba(255,244,190,0.22)';
+          ctx.beginPath(); ctx.ellipse(fTL.x + w * 0.5, fBL.y + Math.max(6, h * 0.22), w * 0.72, Math.max(5, h * 0.18), 0, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.restore();
+      }
     } else {
       ctx.fillStyle = '#ff2e22';
       ctx.fillRect(fTL.x + w * 0.06, lightY, lightW * 1.15, lightH);
       ctx.fillRect(fTR.x - w * 0.06 - lightW * 1.15, lightY, lightW * 1.15, lightH);
-      if (v.z < 75) {
-        ctx.fillStyle = 'rgba(255,46,34,0.28)';
-        ctx.fillRect(fTL.x + w * 0.02, lightY - lightH * 0.6, lightW * 1.4, lightH * 2.2);
-        ctx.fillRect(fTR.x - w * 0.02 - lightW * 1.4, lightY - lightH * 0.6, lightW * 1.4, lightH * 2.2);
+      if (gfx.hdr && v.z < 95) {
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        ctx.fillStyle = 'rgba(255,46,34,0.34)';
+        ctx.beginPath(); ctx.arc(fTL.x + w * 0.20, lightY + lightH * 0.5, Math.max(6, w * 0.22), 0, Math.PI * 2); ctx.fill();
+        ctx.beginPath(); ctx.arc(fTR.x - w * 0.20, lightY + lightH * 0.5, Math.max(6, w * 0.22), 0, Math.PI * 2); ctx.fill();
+        if (gfx.rt) {
+          ctx.fillStyle = 'rgba(255,36,24,0.22)';
+          ctx.beginPath(); ctx.ellipse(fTL.x + w * 0.5, fBL.y + Math.max(4, h * 0.18), w * 0.65, Math.max(4, h * 0.14), 0, 0, Math.PI * 2); ctx.fill();
+        }
+        ctx.restore();
       }
     }
 
-    // Amber blinking turn-signal telegraph before lane change!
+    // Animated amber blinker telegraph
     if (v.willChange && Math.sin(v.blinkPhase) > 0) {
       const right = v.targetLane > v.lane;
       const bx = right ? fTR.x - w * 0.16 : fTL.x + w * 0.04;
       ctx.fillStyle = '#ffaa00';
       ctx.fillRect(bx, lightY - lightH * 1.1, Math.max(4, w * 0.14), Math.max(3.5, h * 0.14));
-      ctx.beginPath();
-      ctx.arc(bx + w * 0.07, lightY - lightH * 0.5, Math.max(6, w * 0.16), 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(255,170,0,0.45)';
-      ctx.fill();
+      if (gfx.hdr) {
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        ctx.fillStyle = 'rgba(255,170,0,0.55)';
+        ctx.beginPath(); ctx.arc(bx + w * 0.07, lightY - lightH * 0.5, Math.max(8, w * 0.22), 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
     }
   }
 
-  function drawCockpit(bike, speedRatio, shake) {
-    const cx = W * 0.5 + shake.x * 0.45;
+  function drawCockpit(bike, speedRatio, shake, biome, exp) {
+    const cx = W * 0.5 + shake.x * 0.42;
     const scale = clamp(Math.min(W / 760, H / 540), 0.58, 1.38);
-    const baseY = H + 26 * scale + (pitch * 3.8 * scale) + shake.y * 0.45;
+    const suspOffset = clamp((suspension.heave * 190) + (suspension.pitchDeg * 1.4) + (isWheelie ? 22 : 0), -26, 14);
+    const baseY = H + 26 * scale + suspOffset * scale + shake.y * 0.42;
     const steerRot = -lean * 0.15;
 
     ctx.save();
@@ -1544,39 +1696,46 @@
     ctx.rotate(steerRot);
     ctx.scale(scale, scale);
 
-    // Tinted curved windshield
-    const wsGrad = ctx.createLinearGradient(0, -225, 0, -110);
-    wsGrad.addColorStop(0, 'rgba(180,220,255,0.16)');
-    wsGrad.addColorStop(1, 'rgba(14,22,34,0.38)');
+    // Smooth subdivided curved racing windshield
+    const wsPts = [[-132, -88], [-116, -158], [-64, -206], [0, -220], [64, -206], [116, -158], [132, -88]];
+    const wsGrad = ctx.createLinearGradient(0, -225, 0, -88);
+    wsGrad.addColorStop(0, gfx.rt ? rgbStr(biome.skyHor, 0.26) : 'rgba(180,220,255,0.18)');
+    wsGrad.addColorStop(1, 'rgba(14,22,34,0.42)');
     ctx.fillStyle = wsGrad;
-    ctx.beginPath();
-    ctx.moveTo(-110, -118);
-    ctx.quadraticCurveTo(0, -258, 110, -118);
-    ctx.lineTo(132, -88);
-    ctx.lineTo(-132, -88);
-    ctx.closePath();
+    traceSubdivPoly(wsPts, 2, true);
     ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.22)';
-    ctx.lineWidth = 2;
-    ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,255,0.28)'; ctx.lineWidth = 2; ctx.stroke();
 
-    // Mirrors
+    // Wing Mirrors with live RT sky/horizon reflection
     for (const s of [-1, 1]) {
-      ctx.fillStyle = bike.cowl;
-      ctx.beginPath();
-      ctx.roundRect(s * 180 - (s < 0 ? 52 : 0), -146, 52, 24, 6);
-      ctx.fill();
-      ctx.fillStyle = 'rgba(140,185,225,0.42)';
-      ctx.fillRect(s * 180 - (s < 0 ? 46 : -6), -141, 40, 14);
+      const mx = s * 184 - (s < 0 ? 54 : 0);
       ctx.strokeStyle = bike.cowl; ctx.lineWidth = 5;
-      ctx.beginPath(); ctx.moveTo(s * 118, -116); ctx.lineTo(s * 180, -134); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(s * 116, -118); ctx.lineTo(s * 182, -135); ctx.stroke();
+      ctx.fillStyle = bike.cowl;
+      traceSubdivPoly([[mx, -148], [mx + 54, -148], [mx + 54, -122], [mx, -122]], 1, true);
+      ctx.fill();
+      const mg = ctx.createLinearGradient(mx, -143, mx, -127);
+      if (gfx.rt) {
+        mg.addColorStop(0, rgbStr(applyExposure(biome.skyMid, exp), 0.85));
+        mg.addColorStop(0.55, rgbStr(applyExposure(biome.skyHor, exp), 0.85));
+        mg.addColorStop(1, rgbStr(applyExposure(biome.roadA, exp), 0.92));
+      } else {
+        mg.addColorStop(0, 'rgba(140,185,225,0.42)'); mg.addColorStop(1, 'rgba(40,56,78,0.65)');
+      }
+      ctx.fillStyle = mg;
+      ctx.fillRect(mx + 6, -143, 42, 16);
     }
 
-    // Handlebars & Grips
+    // Handlebars, grips & animated brake/clutch levers!
     ctx.strokeStyle = '#334155'; ctx.lineWidth = 14; ctx.lineCap = 'round';
     ctx.beginPath(); ctx.moveTo(-88, -76); ctx.lineTo(-228, -42); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(88, -76); ctx.lineTo(228, -42); ctx.stroke();
-    // Rubber grips
+    // Brake lever (right) pulls inward smoothly when braking!
+    const pullY = leverSqueeze * 12;
+    ctx.strokeStyle = '#cbd5e1'; ctx.lineWidth = 4;
+    ctx.beginPath(); ctx.moveTo(156, -74); ctx.lineTo(214, -64 + pullY); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-156, -74); ctx.lineTo(-214, -64 + nitroGlowAnim * 6); ctx.stroke();
+    // Grips
     ctx.strokeStyle = '#0f172a'; ctx.lineWidth = 18;
     ctx.beginPath(); ctx.moveTo(-156, -60); ctx.lineTo(-226, -42); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(156, -60); ctx.lineTo(226, -42); ctx.stroke();
@@ -1585,58 +1744,44 @@
     ctx.beginPath(); ctx.arc(-228, -42, 9, 0, Math.PI * 2); ctx.fill();
     ctx.beginPath(); ctx.arc(228, -42, 9, 0, Math.PI * 2); ctx.fill();
 
-    // Front Nose Cowl + Fuel Tank Crest
+    // Subdivided sculpted nose fairing cowl
+    const cowlPts = [[-160, 4], [-134, -112], [-58, -138], [0, -142], [58, -138], [134, -112], [160, 4]];
     ctx.fillStyle = bike.cowl;
-    ctx.beginPath();
-    ctx.moveTo(-158, 0);
-    ctx.lineTo(-128, -116);
-    ctx.lineTo(0, -136);
-    ctx.lineTo(128, -116);
-    ctx.lineTo(158, 0);
-    ctx.closePath();
+    traceSubdivPoly(cowlPts, 2, true);
     ctx.fill();
+
+    // Specular fairing rim highlight reflecting sky
+    if (gfx.rt) {
+      ctx.strokeStyle = rgbStr(biome.skyHor, 0.35); ctx.lineWidth = 2.5;
+      traceSubdivPoly([[-132, -110], [-58, -136], [0, -140], [58, -136], [132, -110]], 2, false);
+      ctx.stroke();
+    }
+
     // Accent racing stripes
     ctx.fillStyle = bike.accent;
-    ctx.beginPath();
-    ctx.moveTo(-86, -120); ctx.lineTo(-42, -128); ctx.lineTo(-78, 0); ctx.lineTo(-116, 0); ctx.closePath(); ctx.fill();
-    ctx.beginPath();
-    ctx.moveTo(86, -120); ctx.lineTo(42, -128); ctx.lineTo(78, 0); ctx.lineTo(116, 0); ctx.closePath(); ctx.fill();
+    traceSubdivPoly([[-92, -118], [-44, -128], [-78, 4], [-118, 4]], 1, true); ctx.fill();
+    traceSubdivPoly([[92, -118], [44, -128], [78, 4], [118, 4]], 1, true); ctx.fill();
 
-    // Diegetic Digital TFT Dash Cluster
-    ctx.fillStyle = '#070b12';
-    ctx.strokeStyle = '#475569';
-    ctx.lineWidth = 3;
-    ctx.beginPath();
-    ctx.roundRect(-78, -116, 156, 76, 10);
-    ctx.fill();
-    ctx.stroke();
+    // Live Digital TFT Dash Cluster
+    ctx.fillStyle = '#070b12'; ctx.strokeStyle = isNitro ? '#fde047' : '#475569'; ctx.lineWidth = 3;
+    ctx.beginPath(); ctx.roundRect(-80, -118, 160, 78, 12); ctx.fill(); ctx.stroke();
 
     const gear = clamp(1 + Math.floor(speedRatio * 5.99), 1, 6);
     const rpm = clamp((speedRatio - (gear - 1) / 6) * 6, 0.08, 1);
-
-    // RPM Bar
-    const barW = 132;
-    ctx.fillStyle = 'rgba(255,255,255,0.12)';
-    ctx.fillRect(-66, -104, barW, 10);
+    ctx.fillStyle = 'rgba(255,255,255,0.12)'; ctx.fillRect(-66, -104, 132, 10);
     ctx.fillStyle = rpm > 0.85 ? '#ef4444' : (rpm > 0.62 ? '#f59e0b' : '#22c55e');
-    ctx.fillRect(-66, -104, barW * rpm, 10);
+    ctx.fillRect(-66, -104, 132 * rpm, 10);
 
-    // Digital km/h readout
     ctx.fillStyle = isNitro ? '#fde047' : '#38bdf8';
     ctx.font = '800 32px ui-monospace, SFMono-Regular, monospace';
     ctx.textAlign = 'center';
     ctx.fillText(String(Math.round(speedKmh)).padStart(3, '0'), -6, -59);
-
-    ctx.fillStyle = 'rgba(203,213,225,0.75)';
+    ctx.fillStyle = 'rgba(203,213,225,0.78)';
     ctx.font = '700 10px ui-sans-serif, system-ui, sans-serif';
     ctx.fillText('KM/H', -6, -46);
 
-    // Gear + NOS LED
-    ctx.fillStyle = '#fbbf24';
-    ctx.font = '900 18px ui-monospace, monospace';
-    ctx.textAlign = 'right';
+    ctx.fillStyle = '#fbbf24'; ctx.font = '900 18px ui-monospace, monospace'; ctx.textAlign = 'right';
     ctx.fillText(`G${gear}`, 66, -68);
-
     ctx.fillStyle = isNitro ? '#fde047' : (nitro >= 0.15 ? '#38bdf8' : '#334155');
     ctx.beginPath(); ctx.arc(58, -51, 5, 0, Math.PI * 2); ctx.fill();
 
@@ -1644,28 +1789,32 @@
   }
 
   /* =========================================================================
-   * 10. HUD, POPUPS, GARAGE & CONTROLS WIRING
+   * 11. LIVE UI, POPUPS, GARAGE & INPUT WIRING
    * ========================================================================= */
   function showPopup(txt) {
     const el = document.getElementById('popup');
     el.textContent = txt;
+    el.classList.remove('show');
+    void el.offsetWidth; // restart spring animation cleanly
     el.classList.add('show');
-    popupTimer = 0.95;
   }
 
   function updateHUD(biome, inOncoming, threatAhead) {
     document.getElementById('scoreVal').textContent = Math.round(score).toLocaleString();
     document.getElementById('distVal').textContent = `${Math.round(dist).toLocaleString()} m`;
     document.getElementById('biomeTag').textContent = biome.name;
+    document.getElementById('biomeProgFill').style.width = `${clamp(biome.progress01 * 100, 0, 100)}%`;
 
     const comboRow = document.getElementById('comboRow');
     let html = '';
     if (combo > 1) {
       const pct = clamp((comboTimer / 3.0) * 100, 0, 100);
-      html += `<span style="color:${isNitro ? '#38bdf8' : '#fbbf24'}">x${combo}</span><span class="combo-bar-wrap"><span class="combo-bar" style="width:${pct}%"></span></span>`;
+      const cls = combo !== lastComboShown ? 'combo-badge' : '';
+      html += `<span class="${cls}" style="color:${isNitro ? '#38bdf8' : '#fbbf24'}">x${combo}</span><span class="combo-bar-wrap"><span class="combo-bar" style="width:${pct}%"></span></span>`;
     }
-    if (inOncoming) html += `<span class="wrong-way-tag">2× ONCOMING</span>`;
-    if (isWheelie) html += `<span class="wrong-way-tag" style="background:rgba(14,165,233,0.9)">WHEELIE 1.5×</span>`;
+    lastComboShown = combo;
+    if (inOncoming) html += `<span class="pill-tag">2× ONCOMING</span>`;
+    if (isWheelie) html += `<span class="pill-tag" style="background:rgba(14,165,233,0.92)">WHEELIE 1.5×</span>`;
     comboRow.innerHTML = html;
 
     const nf = document.getElementById('nitroFill');
@@ -1674,28 +1823,26 @@
     nf.classList.toggle('low', !isNitro && nitro < 0.15);
 
     const nosTxt = isNitro ? 'NITRO ACTIVE' : (nitro >= 0.15 ? 'NITRO READY' : 'NITRO CHARGING');
-    document.getElementById('metaLine').textContent =
-      `${nosTxt} • ${save.twoWay ? 'TWO-WAY' : 'ONE-WAY'}`;
+    document.getElementById('metaLine').textContent = `${nosTxt} • ${save.twoWay ? 'TWO-WAY' : 'ONE-WAY'}`;
 
-    const warn = document.getElementById('warnBanner');
-    warn.classList.toggle('show', threatAhead && Math.sin(runTime * 18) > -0.2);
+    // Live Suspension Telemetry
+    document.getElementById('suspFrontFill').style.height = `${Math.round(14 + suspension.frontLoad01 * 86)}%`;
+    document.getElementById('suspRearFill').style.height = `${Math.round(14 + suspension.rearLoad01 * 86)}%`;
+    document.getElementById('suspPitchTxt').textContent = `${suspension.pitchDeg >= 0 ? '+' : ''}${suspension.pitchDeg.toFixed(1)}°`;
+
+    document.getElementById('warnBanner').classList.toggle('show', threatAhead);
   }
 
   function refreshTitleMeta() {
-    document.getElementById('bestLine').textContent =
-      `BEST: ${save.bestScore.toLocaleString()} • BANK: ${save.credits.toLocaleString()} CR`;
+    document.getElementById('bestLine').textContent = `BEST: ${save.bestScore.toLocaleString()} • BANK: ${save.credits.toLocaleString()} CR`;
     document.getElementById('modeTwoWay').classList.toggle('active', save.twoWay);
     document.getElementById('modeOneWay').classList.toggle('active', !save.twoWay);
   }
 
-  function isTouchLikely() {
-    return window.matchMedia('(pointer: coarse)').matches || window.innerWidth <= 820;
-  }
+  const isTouchLikely = () => window.matchMedia('(pointer: coarse)').matches || window.innerWidth <= 820;
 
   function startRun() {
-    audio.unlock();
-    resetRun();
-    state = 'playing';
+    audio.unlock(); resetRun(); state = 'playing';
     document.getElementById('titleOverlay').classList.add('hidden');
     document.getElementById('crashOverlay').classList.add('hidden');
     document.getElementById('pauseOverlay').classList.add('hidden');
@@ -1705,16 +1852,10 @@
   }
 
   function togglePause() {
-    if (state === 'playing') {
-      state = 'paused';
-      document.getElementById('pauseOverlay').classList.remove('hidden');
-    } else if (state === 'paused') {
-      state = 'playing';
-      document.getElementById('pauseOverlay').classList.add('hidden');
-    }
+    if (state === 'playing') { state = 'paused'; document.getElementById('pauseOverlay').classList.remove('hidden'); }
+    else if (state === 'paused') { state = 'playing'; document.getElementById('pauseOverlay').classList.add('hidden'); }
   }
 
-  // Garage UI
   function openGarage(returnTo) {
     garageReturnTo = returnTo;
     document.getElementById('titleOverlay').classList.add('hidden');
@@ -1722,71 +1863,56 @@
     renderGarage();
     document.getElementById('garageOverlay').classList.remove('hidden');
   }
-  function renderGarage() {
-    const active = getActiveBike();
-    document.getElementById('garageBikeName').textContent = active.name;
-    document.getElementById('garageBank').textContent = `${save.credits.toLocaleString()} CR`;
 
-    const grid = document.getElementById('bikeGrid');
-    grid.innerHTML = '';
+  function renderGarage() {
+    document.getElementById('garageBikeName').textContent = getActiveBike().name;
+    document.getElementById('garageBank').textContent = `${save.credits.toLocaleString()} CR`;
+    const grid = document.getElementById('bikeGrid'); grid.innerHTML = '';
     for (const b of BIKES) {
-      const owned = save.owned.includes(b.id);
-      const selected = save.selected === b.id;
+      const owned = save.owned.includes(b.id), selected = save.selected === b.id;
       const card = document.createElement('div');
       card.className = 'bike-card' + (selected ? ' selected' : '');
-      card.innerHTML = `
-        <div class="bike-card-top">
-          <span class="bike-name">${b.name}</span>
-          <span class="bike-dot" style="background:${b.accent}"></span>
-        </div>
+      card.innerHTML = `<div class="bike-card-top"><span class="bike-name">${b.name}</span><span class="bike-dot" style="background:${b.accent}"></span></div>
         <div class="bike-stat">${b.topSpeed} km/h • +${b.nitroBonus} NOS</div>
-        <div class="bike-stat" style="color:${selected ? '#fde047' : (owned ? '#86efac' : '#fcd34d')}; font-weight:800;">
-          ${selected ? 'EQUIPPED' : (owned ? 'OWNED — SELECT' : `${b.cost.toLocaleString()} CR`)}
-        </div>
-      `;
+        <div class="bike-stat" style="color:${selected ? '#fde047' : (owned ? '#86efac' : '#fcd34d')};font-weight:800;">${selected ? 'EQUIPPED' : (owned ? 'OWNED — SELECT' : `${b.cost.toLocaleString()} CR`)}</div>`;
       card.onclick = () => {
-        if (owned) {
-          save.selected = b.id; persistSave(); renderGarage();
-        } else if (save.credits >= b.cost) {
-          save.credits -= b.cost; save.owned.push(b.id); save.selected = b.id;
-          persistSave(); renderGarage();
-        }
+        if (owned) { save.selected = b.id; persistSave(); renderGarage(); }
+        else if (save.credits >= b.cost) { save.credits -= b.cost; save.owned.push(b.id); save.selected = b.id; persistSave(); renderGarage(); }
       };
       grid.appendChild(card);
     }
-
-    const upgs = [
+    const uList = document.getElementById('upgList'); uList.innerHTML = '';
+    for (const u of [
       { key: 'engine', label: 'ENGINE (+12 km/h)' },
       { key: 'handling', label: 'HANDLING (+lean speed)' },
       { key: 'brake', label: 'BRAKES (+stopping)' },
       { key: 'nitro', label: 'NITRO (+boost power)' }
-    ];
-    const uList = document.getElementById('upgList');
-    uList.innerHTML = '';
-    for (const u of upgs) {
-      const lvl = save.upg[u.key] || 0;
-      const cost = 450 + lvl * 650;
-      const row = document.createElement('div');
-      row.className = 'upg-row';
-      let pips = '';
-      for (let i = 0; i < 5; i++) pips += `<span class="pip ${i < lvl ? 'on' : ''}"></span>`;
+    ]) {
+      const lvl = save.upg[u.key] || 0, cost = 450 + lvl * 650;
+      let pips = ''; for (let i = 0; i < 5; i++) pips += `<span class="pip ${i < lvl ? 'on' : ''}"></span>`;
+      const row = document.createElement('div'); row.className = 'upg-row';
       row.innerHTML = `<div><div class="upg-info">${u.label}</div><div class="upg-pips">${pips}</div></div>`;
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'upg-btn';
-      btn.textContent = lvl >= 5 ? 'MAX' : `${cost} CR`;
-      btn.disabled = lvl >= 5 || save.credits < cost;
-      btn.onclick = () => {
-        if (lvl < 5 && save.credits >= cost) {
-          save.credits -= cost; save.upg[u.key] = lvl + 1; persistSave(); renderGarage();
-        }
-      };
-      row.appendChild(btn);
-      uList.appendChild(row);
+      const btn = document.createElement('button'); btn.type = 'button'; btn.className = 'upg-btn';
+      btn.textContent = lvl >= 5 ? 'MAX' : `${cost} CR`; btn.disabled = lvl >= 5 || save.credits < cost;
+      btn.onclick = () => { if (lvl < 5 && save.credits >= cost) { save.credits -= cost; save.upg[u.key] = lvl + 1; persistSave(); renderGarage(); } };
+      row.appendChild(btn); uList.appendChild(row);
     }
   }
 
-  // Buttons
+  // Live Graphics Toggle Buttons
+  function bindGfxToggle(id, key, label) {
+    const btn = document.getElementById(id);
+    btn.onclick = () => {
+      gfx[key] = !gfx[key];
+      btn.textContent = `${label} ${gfx[key] ? 'ON' : 'OFF'}`;
+      btn.classList.toggle('gfx-on', gfx[key]);
+      btn.classList.toggle('gfx-off', !gfx[key]);
+    };
+  }
+  bindGfxToggle('rtToggleBtn', 'rt', 'RT');
+  bindGfxToggle('hdrToggleBtn', 'hdr', 'HDR');
+  bindGfxToggle('subdivToggleBtn', 'subdiv', 'SUBDIV');
+
   document.getElementById('startBtn').onclick = startRun;
   document.getElementById('retryBtn').onclick = startRun;
   document.getElementById('pauseRestartBtn').onclick = startRun;
@@ -1808,7 +1934,6 @@
   };
   document.getElementById('muteBtn').textContent = save.muted ? 'SFX OFF' : 'SFX ON';
 
-  // Keyboard bindings
   window.addEventListener('keydown', (e) => {
     const c = e.code;
     if (c === 'ArrowLeft' || c === 'KeyA') keys.left = true;
@@ -1818,8 +1943,7 @@
     if (c === 'ShiftLeft' || c === 'ShiftRight' || c === 'Space') { keys.nitro = true; if (c === 'Space') e.preventDefault(); }
     if (c === 'KeyE' || c === 'KeyQ') keys.wheelie = true;
     if (c === 'Escape' || c === 'KeyP') togglePause();
-    if (c === 'KeyR' && state === 'crashed') startRun();
-    if (c === 'Space' && state === 'crashed') startRun();
+    if ((c === 'KeyR' || c === 'Space') && state === 'crashed') startRun();
     if (c === 'KeyM' && state === 'playing') { save.twoWay = !save.twoWay; persistSave(); }
   });
   window.addEventListener('keyup', (e) => {
@@ -1832,7 +1956,6 @@
     if (c === 'KeyE' || c === 'KeyQ') keys.wheelie = false;
   });
 
-  // Touch bindings
   function bindTouch(id, field) {
     const el = document.getElementById(id);
     const on = (e) => { e.preventDefault(); audio.unlock(); touch[field] = true; el.classList.add('pressed'); };
@@ -1840,17 +1963,11 @@
     el.addEventListener('touchstart', on, { passive: false });
     el.addEventListener('touchend', off, { passive: false });
     el.addEventListener('touchcancel', off, { passive: false });
-    el.addEventListener('mousedown', on);
-    el.addEventListener('mouseup', off);
-    el.addEventListener('mouseleave', off);
+    el.addEventListener('mousedown', on); el.addEventListener('mouseup', off); el.addEventListener('mouseleave', off);
   }
-  bindTouch('tLeft', 'left');
-  bindTouch('tRight', 'right');
-  bindTouch('tBrake', 'brake');
-  bindTouch('tNitro', 'nitro');
-  bindTouch('tWheelie', 'wheelie');
+  bindTouch('tLeft', 'left'); bindTouch('tRight', 'right');
+  bindTouch('tBrake', 'brake'); bindTouch('tNitro', 'nitro'); bindTouch('tWheelie', 'wheelie');
 
-  // Initialize & Loop
   refreshTitleMeta();
   resetRun();
   let lastTs = performance.now();
